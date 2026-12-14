@@ -5,184 +5,371 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>林大教务 · NEFUJwApp</title>
 <meta name="description" content="林大教务（NEFUJwApp）——面向东北林业大学教务系统的非官方 Android 客户端，提供课表、考试、成绩查询与桌面小组件。">
+<link rel="icon" type="image/png" href="app-icon.png">
+<link rel="apple-touch-icon" href="app-icon.png">
 <style>
-  :root{
-    --bg:#0f1419; --bg-soft:#161d24; --card:#1a232b; --line:#2a353e;
-    --text:#e6edf3; --muted:#9aa7b2; --brand:#3fb950; --brand-2:#2ea043;
-    --shadow:0 12px 40px rgba(0,0,0,.35);
-  }
-  *{box-sizing:border-box;margin:0;padding:0}
-  html{scroll-behavior:smooth}
-  body{
-    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-    background:var(--bg); color:var(--text); line-height:1.7; -webkit-font-smoothing:antialiased;
-  }
-  a{color:inherit;text-decoration:none}
-  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+/* ============ Material 3 design tokens ============ */
+:root{
+  color-scheme:light;
+  /* primary / secondary / tertiary */
+  --md-primary:#006A3C;            --md-on-primary:#FFFFFF;
+  --md-primary-container:#A0F3C0;  --md-on-primary-container:#00210E;
+  --md-secondary:#4B6355;          --md-on-secondary:#FFFFFF;
+  --md-secondary-container:#CEE9D6;--md-on-secondary-container:#071E12;
+  --md-tertiary:#3A6273;           --md-on-tertiary:#FFFFFF;
+  --md-tertiary-container:#BEE7FA; --md-on-tertiary-container:#001E29;
+  --md-error:#BA1A1A;
+  /* surface */
+  --md-background:#F7FAF7;         --md-on-background:#191C1A;
+  --md-surface:#F7FAF7;            --md-on-surface:#191C1A;
+  --md-surface-variant:#DEE5DE;    --md-on-surface-variant:#424B45;
+  --md-surface-container-lowest:#FFFFFF;
+  --md-surface-container-low:#F1F5F0;
+  --md-surface-container:#EBF0EA;
+  --md-surface-container-high:#E5EAE4;
+  --md-surface-container-highest:#DFE4DE;
+  --md-inverse-surface:#2E312E;    --md-inverse-on-surface:#EFF1ED;
+  --md-outline:#727B74;            --md-outline-variant:#C2CCC4;
+  /* state layer */
+  --state-on-primary-hover:rgba(255,255,255,.10);
+  --state-on-primary-press:rgba(255,255,255,.18);
+  --state-on-surface-hover:rgba(25,28,26,.08);
+  --state-on-surface-press:rgba(25,28,26,.12);
+  --state-on-primary-container-hover:rgba(0,33,14,.08);
+  /* elevation */
+  --md-elev1:0 1px 2px rgba(0,0,0,.30),0 1px 3px 1px rgba(0,0,0,.15);
+  --md-elev2:0 2px 6px 2px rgba(0,0,0,.15),0 1px 2px rgba(0,0,0,.30);
+  --md-elev3:0 4px 8px 3px rgba(0,0,0,.15),0 1px 3px rgba(0,0,0,.30);
+  /* shape */
+  --md-shape-xs:4px; --md-shape-sm:8px; --md-shape-md:12px;
+  --md-shape-lg:16px; --md-shape-xl:28px; --md-shape-full:9999px;
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --md-primary:#80DBA6;            --md-on-primary:#00391F;
+  --md-primary-container:#005234;  --md-on-primary-container:#A0F3C0;
+  --md-secondary:#B2CCBA;          --md-on-secondary:#1D3728;
+  --md-secondary-container:#354F3E;--md-on-secondary-container:#CEE9D6;
+  --md-tertiary:#A6CEE0;           --md-on-tertiary:#073543;
+  --md-tertiary-container:#234D5C; --md-on-tertiary-container:#BEE7FA;
+  --md-error:#FFB4AB;
+  --md-background:#191C1A;         --md-on-background:#E1E3DE;
+  --md-surface:#191C1A;            --md-on-surface:#E1E3DE;
+  --md-surface-variant:#424B45;    --md-on-surface-variant:#C2CCC4;
+  --md-surface-container-lowest:#0F120F;
+  --md-surface-container-low:#1D201D;
+  --md-surface-container:#232623;
+  --md-surface-container-high:#2D302D;
+  --md-surface-container-highest:#373A37;
+  --md-inverse-surface:#E1E3DE;    --md-inverse-on-surface:#2E312E;
+  --md-outline:#8C958E;            --md-outline-variant:#424B45;
+  --state-on-primary-hover:rgba(0,57,31,.10);
+  --state-on-primary-press:rgba(0,57,31,.18);
+  --state-on-surface-hover:rgba(225,227,222,.08);
+  --state-on-surface-press:rgba(225,227,222,.12);
+  --state-on-primary-container-hover:rgba(160,243,192,.10);
+  --md-elev1:0 1px 2px rgba(0,0,0,.60),0 1px 3px 1px rgba(0,0,0,.40);
+  --md-elev2:0 2px 6px 2px rgba(0,0,0,.40),0 1px 2px rgba(0,0,0,.60);
+  --md-elev3:0 4px 8px 3px rgba(0,0,0,.40),0 1px 3px rgba(0,0,0,.60);
+}
 
-  /* 顶栏 */
-  header{
-    position:sticky;top:0;z-index:20;backdrop-filter:blur(12px);
-    background:rgba(15,20,25,.8);border-bottom:1px solid var(--line);
-  }
-  .nav{display:flex;align-items:center;justify-content:space-between;height:64px}
-  .logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px}
-  .logo .mark{
-    width:30px;height:30px;border-radius:8px;display:grid;place-items:center;
-    background:linear-gradient(135deg,var(--brand),var(--brand-2));color:#06210d;font-size:16px;
-  }
-  .nav-links{display:flex;gap:26px;font-size:14px;color:var(--muted)}
-  .nav-links a:hover{color:var(--text)}
-  .btn{
-    display:inline-flex;align-items:center;justify-content:center;gap:8px;
-    padding:11px 20px;border-radius:10px;font-size:14px;font-weight:600;
-    transition:transform .15s ease,filter .15s ease;border:1px solid transparent;
-  }
-  .btn:hover{transform:translateY(-2px)}
-  .btn-primary{background:var(--brand);color:#06210d}
-  .btn-primary:hover{filter:brightness(1.08)}
-  .btn-ghost{background:transparent;border-color:var(--line);color:var(--text)}
-  .btn-ghost:hover{border-color:var(--muted)}
-  .btn-sm{padding:8px 16px;font-size:13px}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  font-family:Roboto,"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  background:var(--md-surface);color:var(--md-on-surface);
+  -webkit-font-smoothing:antialiased;
+  /* body-large */
+  font-size:16px;line-height:24px;font-weight:400;
+}
+a{color:inherit;text-decoration:none}
+svg{display:block;width:20px;height:20px;fill:currentColor;flex:none}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
 
-  /* Hero */
-  .hero{padding:88px 0 72px;position:relative;overflow:hidden}
-  .hero::before{
-    content:"";position:absolute;top:-160px;left:50%;transform:translateX(-50%);
-    width:760px;height:520px;border-radius:50%;
-    background:radial-gradient(circle,rgba(63,185,80,.14),transparent 68%);pointer-events:none;
-  }
-  .hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:56px;align-items:center;position:relative}
-  .badge{
-    display:inline-block;padding:5px 12px;border:1px solid var(--brand-2);color:var(--brand);
-    border-radius:999px;font-size:12px;margin-bottom:20px;
-  }
-  h1{font-size:clamp(38px,6vw,60px);line-height:1.1;letter-spacing:-1px;margin-bottom:18px}
-  h1 .accent{color:var(--brand)}
-  .lead{font-size:18px;color:var(--muted);max-width:520px;margin-bottom:30px}
-  .hero-actions{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:22px}
-  .meta{font-size:13px;color:var(--muted)}
-  .meta code{background:var(--card);padding:2px 7px;border-radius:5px;color:var(--text)}
+/* ---------- type scale ---------- */
+.display-small{font-size:36px;line-height:44px;font-weight:400}
+.headline-large{font-size:32px;line-height:40px;font-weight:400}
+.headline-small{font-size:24px;line-height:32px;font-weight:400}
+.title-large{font-size:22px;line-height:28px;font-weight:400}
+.title-medium{font-size:16px;line-height:24px;font-weight:500}
+.label-large{font-size:14px;line-height:20px;font-weight:500}
+.body-medium{font-size:14px;line-height:20px;font-weight:400}
+.body-small{font-size:12px;line-height:16px;font-weight:400}
 
-  /* 手机预览（纯 CSS） */
-  .phone{
-    width:280px;height:560px;margin:0 auto;border-radius:38px;padding:12px;
-    background:linear-gradient(160deg,#2a353e,#11181e);box-shadow:var(--shadow);
-    border:2px solid #33414b;position:relative;
-  }
-  .phone::before{
-    content:"";position:absolute;top:16px;left:50%;transform:translateX(-50%);
-    width:90px;height:22px;border-radius:14px;background:#05090c;z-index:2;
-  }
-  .screen{height:100%;border-radius:28px;background:var(--bg-soft);overflow:hidden;padding:44px 12px 12px}
-  .s-head{font-size:13px;font-weight:700;margin-bottom:10px;padding:0 4px}
-  .s-row{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-bottom:4px}
-  .s-row span{font-size:9px;text-align:center;color:var(--muted);padding:3px 0}
-  .course{
-    border-radius:7px;padding:7px 6px;font-size:9px;line-height:1.35;margin-bottom:5px;
-    border-left:3px solid var(--brand);background:rgba(63,185,80,.12);color:var(--text);min-height:52px;
-  }
-  .course.b2{border-color:#58a6ff;background:rgba(88,166,255,.12)}
-  .course.b3{border-color:#d29922;background:rgba(210,153,34,.12)}
-  .course.b4{border-color:#bc8cff;background:rgba(188,140,255,.12)}
-  .course b{display:block;font-size:10px;margin-bottom:2px}
-  .s-nav{display:flex;justify-content:space-around;border-top:1px solid var(--line);padding-top:9px;margin-top:6px}
-  .s-nav i{width:18px;height:18px;border-radius:5px;background:var(--line);display:block}
-  .s-nav i.on{background:var(--brand)}
+/* ---------- buttons ---------- */
+.btn{
+  position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-height:40px;padding:0 24px;border:0;border-radius:var(--md-shape-full);cursor:pointer;
+  font:500 14px/20px Roboto,"Noto Sans SC","PingFang SC",sans-serif;
+  letter-spacing:.01em;transition:box-shadow .2s ease,background-color .2s ease;
+  -webkit-tap-highlight-color:transparent;
+}
+.btn::before{content:"";position:absolute;inset:0;border-radius:inherit;background:transparent;transition:background-color .15s}
+.btn:hover::before{background:var(--state-on-surface-hover)}
+.btn:active::before{background:var(--state-on-surface-press)}
+.btn:focus-visible{outline:3px solid var(--md-primary);outline-offset:2px}
+.btn svg{width:18px;height:18px}
+.btn-filled{background:var(--md-primary);color:var(--md-on-primary);box-shadow:var(--md-elev1)}
+.btn-filled:hover{box-shadow:var(--md-elev2)}
+.btn-filled::before{background:transparent}
+.btn-filled:hover::before{background:var(--state-on-primary-hover)}
+.btn-filled:active::before{background:var(--state-on-primary-press)}
+.btn-tonal{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
+.btn-tonal::before{background:transparent}
+.btn-tonal:hover::before{background:var(--state-on-primary-container-hover)}
+.btn-outlined{background:transparent;color:var(--md-primary);box-shadow:inset 0 0 0 1px var(--md-outline)}
+.btn-sm{min-height:36px;padding:0 18px;font-size:13px}
 
-  /* 通用区块 */
-  section{padding:76px 0;border-top:1px solid var(--line)}
-  .sec-head{text-align:center;margin-bottom:48px}
-  .sec-head h2{font-size:32px;letter-spacing:-.5px;margin-bottom:10px}
-  .sec-head p{color:var(--muted);max-width:620px;margin:0 auto}
+/* ---------- top app bar ---------- */
+.top-app-bar{
+  position:sticky;top:0;z-index:30;
+  background:color-mix(in srgb,var(--md-surface) 88%,transparent);
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  border-bottom:1px solid var(--md-outline-variant);
+}
+.app-bar-inner{display:flex;align-items:center;gap:16px;height:64px}
+.brand{display:flex;align-items:center;gap:12px;font-size:20px;font-weight:500;letter-spacing:0}
+.brand-mark{
+  width:32px;height:32px;border-radius:var(--md-shape-sm);
+  object-fit:cover;display:block;
+}
+.nav-links{display:flex;gap:4px;margin-left:auto}
+.nav-link{
+  display:inline-flex;align-items:center;min-height:40px;padding:0 14px;
+  border-radius:var(--md-shape-full);font:500 14px/20px inherit;color:var(--md-on-surface-variant);
+  transition:background-color .15s ease,color .15s ease;
+}
+.nav-link:hover{background:var(--md-surface-container-high);color:var(--md-on-surface)}
+.icon-btn{
+  position:relative;overflow:hidden;width:40px;height:40px;flex:none;
+  display:grid;place-items:center;border:0;border-radius:var(--md-shape-full);
+  background:transparent;color:var(--md-on-surface-variant);cursor:pointer;
+}
+.icon-btn::before{content:"";position:absolute;inset:0;border-radius:inherit;background:transparent}
+.icon-btn:hover::before{background:var(--state-on-surface-hover)}
+.icon-btn:active::before{background:var(--state-on-surface-press)}
+.icon-btn:focus-visible{outline:3px solid var(--md-primary);outline-offset:2px}
+.icon-btn .moon{display:none}
+:root[data-theme="dark"] .icon-btn .sun{display:none}
+:root[data-theme="dark"] .icon-btn .moon{display:block}
 
-  /* 功能卡片 */
-  .features{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
-  .feature{
-    background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px;
-    transition:transform .18s ease,border-color .18s ease;
-  }
-  .feature:hover{transform:translateY(-4px);border-color:var(--brand-2)}
-  .feature .ico{
-    width:42px;height:42px;border-radius:11px;display:grid;place-items:center;
-    background:rgba(63,185,80,.12);font-size:20px;margin-bottom:16px;
-  }
-  .feature h3{font-size:17px;margin-bottom:8px}
-  .feature p{font-size:14px;color:var(--muted)}
+/* ---------- hero ---------- */
+.hero{position:relative;overflow:hidden;padding:88px 0 80px;background:var(--md-surface-container-low)}
+.hero::before{
+  content:"";position:absolute;top:-220px;right:-120px;width:680px;height:680px;border-radius:50%;
+  background:radial-gradient(circle,color-mix(in srgb,var(--md-primary-container) 70%,transparent),transparent 66%);
+  pointer-events:none;
+}
+.hero-grid{position:relative;display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center}
+.hero-copy{max-width:560px}
+.hero-app-icon{
+  width:88px;height:88px;object-fit:cover;display:block;
+  border-radius:20px;box-shadow:var(--md-elev2);margin-bottom:24px;
+}
+.chip-assist{
+  display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 14px;margin-bottom:24px;
+  border:1px solid var(--md-outline-variant);border-radius:var(--md-shape-full);
+  background:var(--md-surface);color:var(--md-on-surface-variant);font:500 12px/16px inherit;
+}
+.chip-assist .dot{width:8px;height:8px;border-radius:50%;background:var(--md-primary)}
+.hero h1{
+  font-size:clamp(40px,6vw,60px);line-height:64px;font-weight:400;letter-spacing:-.02em;
+  margin-bottom:20px;color:var(--md-on-surface);
+}
+.hero h1 .accent{color:var(--md-primary);font-weight:500}
+.hero .lead{font-size:18px;line-height:28px;color:var(--md-on-surface-variant);margin-bottom:32px}
+.hero-actions{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:24px}
+.hero-meta{font-size:12px;line-height:20px;color:var(--md-on-surface-variant)}
+.hero-meta code{
+  font:inherit;color:var(--md-on-primary-container);background:var(--md-primary-container);
+  padding:2px 8px;border-radius:var(--md-shape-xs);
+}
 
-  /* 技术栈 */
-  .stack{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;max-width:760px;margin:0 auto}
-  .tag{padding:9px 16px;border:1px solid var(--line);border-radius:9px;background:var(--card);font-size:14px}
+/* ---------- phone preview (MD3 navigation bar) ---------- */
+.phone-stage{display:grid;place-items:center;position:relative}
+.phone-stage::before{
+  content:"";position:absolute;width:330px;height:330px;border-radius:50%;
+  background:var(--md-primary-container);opacity:.45;
+}
+.phone{
+  position:relative;width:284px;height:566px;padding:11px;border-radius:40px;
+  background:var(--md-surface-container-highest);box-shadow:var(--md-elev3);
+  border:1px solid var(--md-outline-variant);
+}
+.phone::before{
+  content:"";position:absolute;top:14px;left:50%;transform:translateX(-50%);
+  width:84px;height:20px;border-radius:var(--md-shape-full);
+  background:var(--md-inverse-surface);z-index:2;
+}
+.screen{
+  height:100%;border-radius:30px;overflow:hidden;padding:46px 12px 10px;
+  background:var(--md-surface-container-lowest);display:flex;flex-direction:column;
+}
+.s-top{
+  display:flex;align-items:center;justify-content:space-between;padding:0 6px 12px;
+  font-size:15px;font-weight:500;color:var(--md-on-surface);
+}
+.s-top span{font-size:11px;font-weight:400;color:var(--md-on-surface-variant)}
+.s-row{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-bottom:6px}
+.s-row span{
+  font-size:10px;text-align:center;padding:6px 0;color:var(--md-on-surface-variant);
+  border-radius:var(--md-shape-full);
+}
+.s-row span.today{background:var(--md-secondary-container);color:var(--md-on-secondary-container);font-weight:500}
+.course{
+  border-radius:var(--md-shape-sm);padding:7px 8px;font-size:10px;line-height:1.35;margin-bottom:5px;
+  min-height:50px;background:var(--md-primary-container);color:var(--md-on-primary-container);
+  box-shadow:inset 3px 0 0 var(--md-primary);
+}
+.course.b2{background:var(--md-tertiary-container);color:var(--md-on-tertiary-container);box-shadow:inset 3px 0 0 var(--md-tertiary)}
+.course.b3{background:var(--md-secondary-container);color:var(--md-on-secondary-container);box-shadow:inset 3px 0 0 var(--md-secondary)}
+.course.b4{background:var(--md-surface-container-high);color:var(--md-on-surface);box-shadow:inset 3px 0 0 var(--md-outline)}
+.course b{display:block;font-size:11px;font-weight:500;margin-bottom:2px}
+.s-nav{
+  margin-top:auto;display:flex;justify-content:space-around;align-items:center;
+  padding:10px 4px 4px;background:var(--md-surface-container-low);border-radius:var(--md-shape-lg);
+}
+.s-nav i{
+  width:40px;height:32px;border-radius:var(--md-shape-full);display:grid;place-items:center;
+}
+.s-nav i::after{content:"";width:18px;height:18px;border-radius:5px;background:var(--md-on-surface-variant);opacity:.55}
+.s-nav i.on{background:var(--md-secondary-container)}
+.s-nav i.on::after{background:var(--md-on-secondary-container);opacity:1}
 
-  /* 技术路径声明 */
-  .notice{
-    max-width:820px;margin:0 auto;background:var(--bg-soft);border:1px solid var(--line);
-    border-left:4px solid var(--brand);border-radius:14px;padding:28px 30px;
-  }
-  .notice h3{margin-bottom:14px;font-size:19px}
-  .notice ul{list-style:none}
-  .notice li{position:relative;padding-left:22px;margin-bottom:11px;color:var(--muted);font-size:14px}
-  .notice li::before{content:"✓";position:absolute;left:0;color:var(--brand);font-weight:700}
-  .notice li:last-child{margin-bottom:0}
+/* ---------- sections ---------- */
+section{padding:80px 0;background:var(--md-surface)}
+section.alt{background:var(--md-surface-container-low)}
+.sec-head{text-align:center;max-width:640px;margin:0 auto 48px}
+.sec-head h2{margin-bottom:12px;color:var(--md-on-surface)}
+.sec-head p{color:var(--md-on-surface-variant)}
 
-  /* 下载区 */
-  .download{text-align:center}
-  .download .ver{font-size:13px;color:var(--muted);margin-bottom:22px}
-  .download .ver code{color:var(--brand);background:var(--card);padding:3px 9px;border-radius:6px}
-  .download .actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
-  .download .note{font-size:12px;color:var(--muted);margin-top:18px}
+/* ---------- feature cards (elevated) ---------- */
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.feature{
+  background:var(--md-surface-container-low);border-radius:var(--md-shape-lg);
+  padding:26px;box-shadow:var(--md-elev1);
+  transition:box-shadow .2s ease,transform .2s ease;
+}
+.feature:hover{box-shadow:var(--md-elev2);transform:translateY(-3px)}
+.feature .ico{
+  width:44px;height:44px;border-radius:var(--md-shape-md);display:grid;place-items:center;
+  background:var(--md-secondary-container);color:var(--md-on-secondary-container);margin-bottom:20px;
+}
+.feature .ico svg{width:22px;height:22px}
+.feature h3{margin-bottom:10px;color:var(--md-on-surface)}
+.feature p{color:var(--md-on-surface-variant)}
 
-  footer{border-top:1px solid var(--line);padding:30px 0;text-align:center;color:var(--muted);font-size:13px}
-  footer a{color:var(--brand)}
-  footer a:hover{text-decoration:underline}
+/* ---------- chips (tech stack) ---------- */
+.stack{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;max-width:820px;margin:0 auto}
+.stack .tag{
+  display:inline-flex;align-items:center;height:36px;padding:0 16px;
+  border:1px solid var(--md-outline-variant);border-radius:var(--md-shape-full);
+  background:var(--md-surface);color:var(--md-on-surface-variant);
+  font:500 13px/20px inherit;
+}
 
-  @media(max-width:820px){
-    .hero-grid{grid-template-columns:1fr;gap:40px}
-    .hero{padding:60px 0 52px}
-    .phone{order:-1}
-    .features{grid-template-columns:1fr}
-    .nav-links{display:none}
-  }
+/* ---------- tonal card (compliance notice) ---------- */
+.notice{
+  max-width:860px;margin:0 auto;padding:32px 34px;border-radius:var(--md-shape-xl);
+  background:var(--md-secondary-container);color:var(--md-on-secondary-container);
+}
+.notice h3{margin-bottom:18px}
+.notice ul{list-style:none}
+.notice li{position:relative;padding-left:30px;margin-bottom:14px;font-size:14px;line-height:22px}
+.notice li:last-child{margin-bottom:0}
+.notice li svg{
+  position:absolute;left:0;top:2px;width:18px;height:18px;color:var(--md-primary);
+}
+
+/* ---------- download (filled card) ---------- */
+.download{text-align:center}
+.download-card{
+  max-width:760px;margin:0 auto;padding:40px 32px;border-radius:var(--md-shape-xl);
+  background:var(--md-primary-container);color:var(--md-on-primary-container);box-shadow:var(--md-elev1);
+}
+.download-card h2{margin-bottom:12px}
+.download-card .ver{font-size:13px;line-height:20px;opacity:.82;margin-bottom:28px}
+.download-card .ver code{font:inherit;background:color-mix(in srgb,var(--md-on-primary-container) 12%,transparent);padding:2px 8px;border-radius:var(--md-shape-xs)}
+.download .actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.download .actions .btn-outlined{color:var(--md-on-primary-container);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--md-on-primary-container) 45%,transparent)}
+.download .actions .btn-outlined:hover::before{background:color-mix(in srgb,var(--md-on-primary-container) 10%,transparent)}
+.download .note{margin-top:22px;font-size:12px;line-height:18px;opacity:.72}
+
+/* ---------- footer ---------- */
+footer{padding:32px 0;text-align:center;background:var(--md-surface-container-low);color:var(--md-on-surface-variant);font-size:13px}
+footer a{color:var(--md-primary);font-weight:500}
+footer a:hover{text-decoration:underline}
+
+@media(max-width:900px){
+  .hero-grid{grid-template-columns:1fr;gap:44px}
+  .hero{padding:64px 0 56px}
+  .phone-stage{order:-1}
+  .features{grid-template-columns:repeat(2,1fr)}
+  .nav-links{display:none}
+}
+@media(max-width:600px){
+  .features{grid-template-columns:1fr}
+  .hero h1{font-size:40px;line-height:48px}
+  .wrap{padding:0 20px}
+  .notice{padding:26px 22px}
+}
+@media(prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *{transition:none!important}
+}
 </style>
 </head>
 <body>
 
-<header>
-  <div class="wrap nav">
-    <a href="#top" class="logo"><span class="mark">林</span>林大教务</a>
+<header class="top-app-bar">
+  <div class="wrap app-bar-inner">
+    <a href="#top" class="brand"><img src="app-icon.png" alt="" class="brand-mark">林大教务</a>
     <nav class="nav-links">
-      <a href="#features">功能</a>
-      <a href="#stack">技术</a>
-      <a href="#notice">技术路径</a>
-      <a href="#download">下载</a>
+      <a class="nav-link" href="#features">功能</a>
+      <a class="nav-link" href="#stack">技术</a>
+      <a class="nav-link" href="#notice">技术路径</a>
+      <a class="nav-link" href="#download">下载</a>
     </nav>
-    <a class="btn btn-primary btn-sm" href="#download">下载 APK</a>
+    <button class="icon-btn" id="themeToggle" type="button" aria-label="切换深浅主题" title="切换深浅主题">
+      <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0-5 2.2 3.2L21 5l-1.3 4 3.3 3-4 1.3L21 19l-4-.4L14.5 22 12 18.5 9.5 22 7 18.6 3 19l1.3-4.7L0 12l4-1.3L5 5l3.8 1.2L12 2z"/></svg>
+      <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9c0-.5-.05-1-.13-1.47A7.5 7.5 0 0 1 12.47 3.13C12 3.05 11.5 3 12 3z"/></svg>
+    </button>
+    <a class="btn btn-filled btn-sm" href="#download">下载 APK</a>
   </div>
 </header>
 
 <main id="top">
   <div class="hero">
     <div class="wrap hero-grid">
-      <div>
-        <span class="badge">v1.97 · 非官方开源客户端</span>
+      <div class="hero-copy">
+        <img src="app-icon.png" alt="林大教务应用图标" class="hero-app-icon">
+        <span class="chip-assist"><span class="dot"></span>v1.98 · 非官方开源客户端</span>
         <h1>林大教务<br><span class="accent">NEFUJwApp</span></h1>
         <p class="lead">面向东北林业大学教务系统的 Android 客户端。课表、考试、成绩一屏掌握，离线缓存优先，配合桌面小组件随时查看临近课程。</p>
         <div class="hero-actions">
-          <a class="btn btn-primary" href="https://github.com/kkkank/NEFUJwApp/releases/latest">下载最新版本</a>
-          <a class="btn btn-ghost" href="https://github.com/kkkank/NEFUJwApp">查看源码</a>
+          <a class="btn btn-filled" href="https://github.com/kkkank/NEFUJwApp/releases/latest">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h14v-2H5v2zm7-16v11.17l4.59-4.58L18 12l-6 6-6-6 1.41-1.41L11 15.17V4z"/></svg>
+            下载最新版本
+          </a>
+          <a class="btn btn-outlined" href="https://github.com/kkkank/NEFUJwApp">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.4 16.6 4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0 4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/></svg>
+            查看源码
+          </a>
         </div>
-        <p class="meta">Kotlin · Jetpack Compose · Android WebView · 目标 API <code>36</code></p>
+        <p class="hero-meta">Kotlin · Jetpack Compose · Android WebView · 目标 API <code>36</code></p>
       </div>
-      <div class="phone" aria-label="应用界面示意图">
-        <div class="screen">
-          <div class="s-head">我的课表 · 第 3 周</div>
-          <div class="s-row"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span></div>
-          <div class="course"><b>高等数学</b>1-2 节 · 教学楼</div>
-          <div class="course b2"><b>数据结构</b>3-4 节 · 实验楼</div>
-          <div class="course b3"><b>线性代数</b>5-6 节 · 教学楼</div>
-          <div class="course b4"><b>体育</b>7-8 节 · 操场</div>
-          <div class="course b2"><b>英语</b>3-4 节 · 教学楼</div>
-          <div class="s-nav"><i class="on"></i><i></i><i></i></div>
+      <div class="phone-stage" aria-label="应用界面示意图">
+        <div class="phone">
+          <div class="screen">
+            <div class="s-top">我的课表 <span>第 3 周</span></div>
+            <div class="s-row"><span>一</span><span class="today">二</span><span>三</span><span>四</span><span>五</span></div>
+            <div class="course"><b>高等数学</b>1-2 节 · 教学楼</div>
+            <div class="course b2"><b>数据结构</b>3-4 节 · 实验楼</div>
+            <div class="course b3"><b>线性代数</b>5-6 节 · 教学楼</div>
+            <div class="course b4"><b>体育</b>7-8 节 · 操场</div>
+            <div class="course b2"><b>英语</b>3-4 节 · 教学楼</div>
+            <div class="s-nav"><i class="on"></i><i></i><i></i><i></i></div>
+          </div>
         </div>
       </div>
     </div>
@@ -191,25 +378,49 @@
   <section id="features">
     <div class="wrap">
       <div class="sec-head">
-        <h2>功能特性</h2>
-        <p>围绕日常教务场景设计，数据优先本地缓存，网络不可用时依旧可查。</p>
+        <h2 class="headline-large">功能特性</h2>
+        <p class="body-medium">围绕日常教务场景设计，数据优先本地缓存，网络不可用时依旧可查。</p>
       </div>
       <div class="features">
-        <div class="feature"><div class="ico">📅</div><h3>周课表</h3><p>按周展示课程、节次与教室，支持切换周次、导出课表，并可一键创建桌面小组件。</p></div>
-        <div class="feature"><div class="ico">📝</div><h3>考试与成绩</h3><p>考试安排与课程成绩查询，缓存优先、后台刷新；考试时间可写入手机系统日历。</p></div>
-        <div class="feature"><div class="ico">🧰</div><h3>教务工具</h3><p>应用内访问完整网页版教务系统，集成成绩查询、培养方案、选课中心等常用入口。</p></div>
-        <div class="feature"><div class="ico">🔐</div><h3>自动登录</h3><p>保存账号后启动静默登录；密码使用 AndroidKeyStore 的 AES-GCM 密钥加密保存在本机。</p></div>
-        <div class="feature"><div class="ico">📊</div><h3>桌面小组件</h3><p>在桌面显示临近课程，包含课程名、日期、节次、教室与教师信息。</p></div>
-        <div class="feature"><div class="ico">⬆️</div><h3>更新检测</h3><p>启动时静默检查 GitHub Release，发现新版本时提示前往下载，不打断正常使用。</p></div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2z"/></svg></div>
+          <h3 class="title-medium">周课表</h3>
+          <p class="body-medium">按周展示课程、节次与教室，支持切换周次、导出课表，并可一键创建桌面小组件。</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3h-1V1h-2v2H8V1H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V9h14v10zm0-12H5V5h14v2zM7 11h10v2H7zm0 4h7v2H7z"/></svg></div>
+          <h3 class="title-medium">考试与成绩</h3>
+          <p class="body-medium">考试安排与课程成绩查询，缓存优先、后台刷新；考试时间可写入手机系统日历。</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 9V7h-4V5a2 2 0 0 0-2-2h-4v2h4v2h-4v2h4v2h2V9h4zM10 3H6a2 2 0 0 0-2 2v4h2V5h4V3zm-4 8H2v2h4v-2zm12 0h-2v2h2v-2zM6 15H2v2h4v-2zm12 0h-2v2h2v-2zm-8 4H2v2h8v-2z"/></svg></div>
+          <h3 class="title-medium">教务工具</h3>
+          <p class="body-medium">应用内访问完整网页版教务系统，集成成绩查询、培养方案、选课中心等常用入口。</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-4zm0 2.1 6 3V11c0 4-2.6 7.8-6 9-3.4-1.2-6-5-6-9V6.1l6-3zM11 7h2v6h-2zm0 8h2v2h-2z"/></svg></div>
+          <h3 class="title-medium">自动登录</h3>
+          <p class="body-medium">保存账号后启动静默登录；密码使用 AndroidKeyStore 的 AES-GCM 密钥加密保存在本机。</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 2v12h16V6H4zm2 10h4v-6H6v6zm6 0h6v-2h-6v2zm0-4h6v-2h-6v2z"/></svg></div>
+          <h3 class="title-medium">桌面小组件</h3>
+          <p class="body-medium">在桌面显示临近课程，包含课程名、日期、节次、教室与教师信息。</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V7l5 5 1.4-1.4L12 4 5.6 10.6 7 12l5-5v12zM5 20h14v2H5z"/></svg></div>
+          <h3 class="title-medium">更新检测</h3>
+          <p class="body-medium">启动时静默检查 GitHub Release，发现新版本时提示前往下载，不打断正常使用。</p>
+        </div>
       </div>
     </div>
   </section>
 
-  <section id="stack">
+  <section id="stack" class="alt">
     <div class="wrap">
       <div class="sec-head">
-        <h2>技术栈</h2>
-        <p>原生 Android 实现，无第三方统计、分析或广告服务。</p>
+        <h2 class="headline-large">技术栈</h2>
+        <p class="body-medium">原生 Android 实现，无第三方统计、分析或广告服务。</p>
       </div>
       <div class="stack">
         <span class="tag">Kotlin</span>
@@ -228,42 +439,54 @@
   <section id="notice">
     <div class="wrap">
       <div class="sec-head">
-        <h2>技术路径说明</h2>
-        <p>本项目为第三方个人开发的学习交流作品，与学校及教务系统官方无隶属关系。</p>
+        <h2 class="headline-large">技术路径说明</h2>
+        <p class="body-medium">本项目为第三方个人开发的学习交流作品，与学校及教务系统官方无隶属关系。</p>
       </div>
       <div class="notice">
-        <h3>合规与边界</h3>
+        <h3 class="title-large">合规与边界</h3>
         <ul>
-          <li>教务数据由 WebView 正常加载用户本人已登录的教务页面，脚本仅读取当前 DOM 中页面本身已呈现的信息，账号由使用者自行输入，不绕过登录鉴权。</li>
-          <li>不构造登录请求、不伪造接口参数、不访问需要额外权限的接口，不使用抓包、越权参数注入或绕过服务端校验等手段。</li>
-          <li>应用内工具入口以 WebView 展示教务官方页面，用户行为受教务系统自身权限体系约束。</li>
-          <li>更新检测仅访问公开 GitHub Releases 接口比对版本号，不涉及任何教务数据；应用不上传、不共享用户隐私数据。</li>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>教务数据由 WebView 正常加载用户本人已登录的教务页面，脚本仅读取当前 DOM 中页面本身已呈现的信息，账号由使用者自行输入，不绕过登录鉴权。</li>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>不构造登录请求、不伪造接口参数、不访问需要额外权限的接口，不使用抓包、越权参数注入或绕过服务端校验等手段。</li>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>应用内工具入口以 WebView 展示教务官方页面，用户行为受教务系统自身权限体系约束。</li>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>更新检测仅访问公开 GitHub Releases 接口比对版本号，不涉及任何教务数据；应用不上传、不共享用户隐私数据。</li>
         </ul>
       </div>
     </div>
   </section>
 
-  <section id="download" class="download">
+  <section id="download" class="download alt">
     <div class="wrap">
-      <div class="sec-head">
-        <h2>开始使用</h2>
-        <p class="ver">当前版本 <code>v1.97</code> · Android 8.0（API 26）及以上 · 目标 API 36</p>
+      <div class="download-card">
+        <h2 class="headline-large">开始使用</h2>
+        <p class="ver">当前版本 <code>v1.98</code> · Android 8.0（API 26）及以上 · 目标 API 36</p>
+        <div class="actions">
+          <a class="btn btn-filled" href="https://github.com/kkkank/NEFUJwApp/releases/latest">下载 APK</a>
+          <a class="btn btn-outlined" href="https://github.com/kkkank/NEFUJwApp/releases">全部版本</a>
+          <a class="btn btn-outlined" href="https://github.com/kkkank/NEFUJwApp">GitHub 仓库</a>
+        </div>
+        <p class="note">使用本应用产生的任何后果由使用者自行承担。</p>
       </div>
-      <div class="actions">
-        <a class="btn btn-primary" href="https://github.com/kkkank/NEFUJwApp/releases/latest">下载 APK</a>
-        <a class="btn btn-ghost" href="https://github.com/kkkank/NEFUJwApp/releases">全部版本</a>
-        <a class="btn btn-ghost" href="https://github.com/kkkank/NEFUJwApp">GitHub 仓库</a>
-      </div>
-      <p class="note">使用本应用产生的任何后果由使用者自行承担。</p>
     </div>
   </section>
 </main>
 
 <footer>
-  <div class="wrap">
-    NEFUJwApp · 林大教务 —— 非官方个人项目 · <a href="https://github.com/kkkank/NEFUJwApp">开源地址</a>
-  </div>
+  <div class="wrap">NEFUJwApp · 林大教务 —— 非官方个人项目 · <a href="https://github.com/kkkank/NEFUJwApp">开源地址</a></div>
 </footer>
 
+<script>
+(function(){
+  var root=document.documentElement;
+  var btn=document.getElementById('themeToggle');
+  var saved=null;
+  try{saved=localStorage.getItem('nefujwapp-theme')}catch(e){}
+  if(saved==='dark'){root.setAttribute('data-theme','dark')}
+  btn.addEventListener('click',function(){
+    var dark=root.getAttribute('data-theme')==='dark';
+    root.setAttribute('data-theme',dark?'light':'dark');
+    try{localStorage.setItem('nefujwapp-theme',dark?'light':'dark')}catch(e){}
+  });
+})();
+</script>
 </body>
 </html>
