@@ -41,6 +41,16 @@ import com.lindajw.app.data.UpdateChecker
 import com.lindajw.app.ui.common.CaptionText
 import com.lindajw.app.ui.theme.AppPalettes
 
+/** 分组标题：标题样式加主题色。 */
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.primary
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
@@ -65,11 +75,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                "账号与登录",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
+            SectionTitle("账号与登录")
             Card(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.padding(16.dp),
@@ -126,11 +132,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            Text(
-                "主题色",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
+            SectionTitle("主题色")
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(8.dp)) {
                     AppPalettes.items.forEach { palette ->
@@ -164,11 +166,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            Text(
-                "项目信息",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
+            SectionTitle("项目信息")
             Card(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.padding(16.dp),

@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="widget_card_bg">#FF1C1B1F</color>
-    <color name="widget_row_bg">#FF29282E</color>
-    <color name="widget_now_bg">#FF3A3559</color>
-    <color name="widget_text">#FFE6E1E9</color>
-    <color name="widget_text_secondary">#FFA8A6B0</color>
-    <color name="widget_accent">#FFD0BCFF</color>
+    <!-- 深色主题下的小组件配色，与应用内 Material 3 深色方案一致 -->
+    <color name="widget_card_bg">#FF1D201D</color>
+    <color name="widget_row_bg">#FF232623</color>
+    <color name="widget_now_bg">#FF005234</color>
+    <color name="widget_text">#FFE1E3DE</color>
+    <color name="widget_text_secondary">#FFC2CCC4</color>
+    <color name="widget_accent">#FF80DBA6</color>
+    <color name="widget_on_now">#FFA0F3C0</color>
 </resources>

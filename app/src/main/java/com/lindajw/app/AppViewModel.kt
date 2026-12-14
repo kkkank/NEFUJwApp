@@ -25,9 +25,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 
-/** 考试页首刷标志，进程内一次。 */
+/** 考试页自动加载标志，进程内一次。 */
 private var examScreenAutoRefreshDone = false
-/** 成绩页首刷标志，进程内一次。 */
+/** 成绩页自动加载标志，进程内一次。 */
 private var gradeAutoRefreshTriggered = false
 
 /** 表格解析结果：表头与数据行。 */
@@ -92,8 +92,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var examTerm by mutableStateOf("")
     var examCategory by mutableStateOf("")
-    var examLoadedOnce by mutableStateOf(false)
-        private set
     /** 数据是否来自本地缓存。 */
     var examFromCache by mutableStateOf(false)
         private set
@@ -123,8 +121,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var gradeTerm by mutableStateOf("")
     var gradeKind by mutableStateOf("")
-    var gradeLoadedOnce by mutableStateOf(false)
-        private set
     var gradeFromCache by mutableStateOf(false)
         private set
     var gradeLoginExpired by mutableStateOf(false)
@@ -216,17 +212,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun isCachedTimetableCurrentYear(): Boolean {
         val raw = prefs().getString("tt_cache", null) ?: return false
         val cachedTerm = runCatching { JSONObject(raw).optString("selectedTerm") }.getOrDefault("")
-        val cachedYear = Regex("(\\d{4})\\s*-\\s*\\d{4}").find(cachedTerm)?.groupValues?.get(1)?.toIntOrNull()
-            ?: return false
+        val cachedYear = termStartYear(cachedTerm) ?: return false
         val homeTerm = WebLoader.homeTerm
-        val currentStartYear = if (homeTerm.isNotBlank()) {
-            Regex("(\\d{4})\\s*-\\s*\\d{4}").find(homeTerm)?.groupValues?.get(1)?.toIntOrNull()
-                ?: fallbackCurrentYear()
-        } else {
-            fallbackCurrentYear()
-        }
+        val currentStartYear = termStartYear(homeTerm) ?: fallbackCurrentYear()
         return cachedYear == currentStartYear
     }
+
+    /** 取学期文本 "2026-2027-1" 中的学年起始年；无法解析返回 null。 */
+    private fun termStartYear(term: String): Int? =
+        Regex("(\\d{4})\\s*-\\s*\\d{4}").find(term)?.groupValues?.get(1)?.toIntOrNull()
 
     /** 本机日期推算当前学年起始年：9 月及以后算当年，否则算上一年。 */
     private fun fallbackCurrentYear(): Int {
@@ -306,11 +300,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         exam = null
         examError = null
         examLoading = false
-        examLoadedOnce = false
         examLoginExpired = false
         grade = null
         gradeError = null
-        gradeLoadedOnce = false
         gradeLoginExpired = false
         initExam()
         initGrade()
@@ -378,7 +370,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
-    /** 进程内首次进入考试页时触发一次后台刷新。 */
+    /**
+     * 进程内首次进入考试页时调用：两项数据均有本地缓存则不联网，
+     * 否则仅对缺失项发起加载。断网时保持未完成，下次进入可重试。
+     */
     fun autoRefreshExamScreenOnce() {
         if (examScreenAutoRefreshDone) return
         val examCached = initExam()
@@ -392,37 +387,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         requireLoginThen {
             if (!examCached) loadExams(examTerm.ifBlank { null }, examCategory.ifBlank { null })
             if (!gradeCached) loadGrades(gradeTerm.ifBlank { null }, gradeKind.ifBlank { null })
-        }
-    }
-
-    /** 打开考试页：展示缓存，并在有网且登录有效时刷新。 */
-    fun openExam() {
-        val hasCache = initExam()
-        examLoading = true
-        if (!isNetworkAvailable()) {
-            examLoading = false
-            examLoginExpired = false
-            return
-        }
-        WebLoader.checkLoggedIn(getApplication()) { ok ->
-            when (ok) {
-                true -> {
-                    examLoginExpired = false
-                    loadExams(examTerm.ifBlank { null }, examCategory.ifBlank { null })
-                }
-                false -> {
-                    examLoading = false
-                    if (AppSettings.canAutoLogin()) {
-                        sessionExpired = true
-                    } else {
-                        examLoginExpired = true
-                    }
-                }
-                null -> {
-                    examLoading = false
-                    examLoginExpired = false
-                }
-            }
         }
     }
 
@@ -469,7 +433,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 loadExams(term, category, retryOnTimeout = false)
                 return@fetchJson
             }
-            examLoadedOnce = true
             if (json == null) {
                 examLoading = false
                 if (exam == null) examError = "加载失败，请检查网络后重试"
@@ -524,7 +487,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- 个人成绩（考试页内的第二标签） ----------
-    /** 进程内首次进入成绩页时触发一次后台刷新。 */
+    /** 进程内首次进入成绩页时调用：命中缓存则先展示并联网刷新。 */
     fun autoRefreshGradeOnce() {
         if (gradeAutoRefreshTriggered) return
         gradeAutoRefreshTriggered = true
@@ -588,7 +551,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             postDelayMs = 3500,
             readyJs = ParseScripts.RENDER_READY_JS
         ) { json ->
-            gradeLoadedOnce = true
             gradeLoading = false
             if (json == null) {
                 if (grade == null) gradeError = "加载失败，请检查网络后重试"

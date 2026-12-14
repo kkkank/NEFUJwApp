@@ -78,6 +78,7 @@ fun ToolsScreen(vm: AppViewModel, onLoginRequired: () -> Unit = {}) {
         settingsOpen -> SettingsScreen(onBack = { settingsOpen = false })
         current != null -> ToolWebView(
             current!!,
+            vm = vm,
             onClose = { current = null },
             onLoginRequired = onLoginRequired
         )
@@ -278,12 +279,23 @@ private val KBXY_FIX_JS = """
 })()
 """.trimIndent()
 
+/** 登录表单探测：账号密码输入框同时存在即判定为登录页。 */
+private val LOGIN_FORM_JS = """
+(function(){var a=document.getElementById('userAccount');var p=document.getElementById('userPassword');return !!(a&&p);})()
+""".trimIndent()
+
+/** 会话失效探测：页面内容为服务端返回的裸 JSON（如 flag1=2 请先重新登录）而非 HTML。 */
+private val SESSION_JSON_JS = """
+(function(){var t=(document.body&&document.body.innerText||'').trim();return t.indexOf('"flag1"')>=0&&t.indexOf('"msgContent"')>=0;})()
+""".trimIndent()
+
 /** 应用内浏览器：WebView 配置、缩放与 CSS 布局修复；教室使用页另注入 KBXY_FIX_JS。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun ToolWebView(
     tool: Tool,
+    vm: AppViewModel,
     onClose: () -> Unit,
     onLoginRequired: () -> Unit = {}
 ) {
@@ -291,6 +303,7 @@ private fun ToolWebView(
     var canGoBack by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var loginFormDetected by remember(tool.path) { mutableStateOf(false) }
+    var sessionJsonHandled by remember(tool.path) { mutableStateOf(false) }
     val isKbxy = tool.path == "/jsxsd/kbxx/jsjy_query"
     val isFullWeb = tool.path == FULL_WEB_HOME_PATH
 
@@ -319,12 +332,19 @@ private fun ToolWebView(
                 override fun onPageFinished(view: WebView, url: String) {
                     canGoBack = view.canGoBack()
                     if (!loginFormDetected) {
-                        view.evaluateJavascript(
-                            "(function(){var a=document.getElementById('userAccount');var p=document.getElementById('userPassword');return !!(a&&p);})()"
-                        ) { result ->
+                        view.evaluateJavascript(LOGIN_FORM_JS) { result ->
                             if (!loginFormDetected && result?.trim() == "true") {
                                 loginFormDetected = true
                                 onLoginRequired()
+                            }
+                        }
+                    }
+                    // 会话失效时走登录流程，登录成功后由 pending 动作重载当前页；只处理一次防循环
+                    if (!sessionJsonHandled) {
+                        view.evaluateJavascript(SESSION_JSON_JS) { result ->
+                            if (!sessionJsonHandled && result?.trim() == "true") {
+                                sessionJsonHandled = true
+                                vm.requireLoginThen { view.reload() }
                             }
                         }
                     }

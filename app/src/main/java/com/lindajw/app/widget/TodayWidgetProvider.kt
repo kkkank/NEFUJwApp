@@ -17,8 +17,21 @@ class TodayWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
         val schedule = TodaySchedule.load(context)
         appWidgetIds.forEach { id ->
-            manager.updateAppWidget(id, buildViews(context, schedule, rowLimit(manager.getAppWidgetOptions(id))))
+            manager.updateAppWidget(id, buildViews(context, schedule, metrics(manager.getAppWidgetOptions(id))))
         }
+    }
+
+    /** 拖拽调整尺寸后重新排版，条数与详情行随新的可用空间变化。 */
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        manager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        manager.updateAppWidget(
+            appWidgetId,
+            buildViews(context, TodaySchedule.load(context), metrics(newOptions))
+        )
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -32,6 +45,20 @@ class TodayWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
+        /** 声明的最小尺寸，启动器未上报 options 时按此估算。 */
+        private const val DEFAULT_WIDTH_DP = 250
+        private const val DEFAULT_HEIGHT_DP = 180
+
+        /** 高度阈值：单行约 58dp，含标题与内边距后 1/2/3 行分别约需 110/170/240dp。 */
+        private const val ROWS_3_MIN_HEIGHT = 240
+        private const val ROWS_2_MIN_HEIGHT = 170
+
+        /** 宽度低于此值时不再单独占一列显示时间，改为并入地点行。 */
+        private const val COMPACT_WIDTH_DP = 220
+
+        /** 高度低于此值时不显示节次与教师行，把空间留给课程名。 */
+        private const val DETAIL_MIN_HEIGHT_DP = 170
+
         /** 课表更新后由 AppViewModel 调用，仅刷新桌面。 */
         fun refresh(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
@@ -41,25 +68,42 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 ids.forEach {
                     manager.updateAppWidget(
                         it,
-                        buildViews(context, schedule, rowLimit(manager.getAppWidgetOptions(it)))
+                        buildViews(context, schedule, metrics(manager.getAppWidgetOptions(it)))
                     )
                 }
             }
         }
 
-        /** 按组件可用高度决定显示条数，避免小尺寸裁切。 */
-        private fun rowLimit(options: Bundle?): Int {
-            val maxDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0) ?: 0
-            val minDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
-            val dp = maxOf(maxDp, minDp)
-            return when {
-                dp >= 210 -> 3
-                dp >= 140 -> 2
-                else -> 1
-            }
+        /** 由可用尺寸推导出的排版参数。 */
+        private data class Metrics(
+            val rows: Int,
+            val compact: Boolean,
+            val showDetail: Boolean
+        )
+
+        private fun metrics(options: Bundle?): Metrics {
+            fun opt(key: String): Int = options?.getInt(key, 0) ?: 0
+            val height = maxOf(
+                opt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT),
+                opt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+            ).takeIf { it > 0 } ?: DEFAULT_HEIGHT_DP
+            val width = maxOf(
+                opt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH),
+                opt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+            ).takeIf { it > 0 } ?: DEFAULT_WIDTH_DP
+
+            return Metrics(
+                rows = when {
+                    height >= ROWS_3_MIN_HEIGHT -> 3
+                    height >= ROWS_2_MIN_HEIGHT -> 2
+                    else -> 1
+                },
+                compact = width < COMPACT_WIDTH_DP,
+                showDetail = height >= DETAIL_MIN_HEIGHT_DP
+            )
         }
 
-        private fun buildViews(context: Context, s: WidgetSchedule, limit: Int): RemoteViews {
+        private fun buildViews(context: Context, s: WidgetSchedule, m: Metrics): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_today)
             views.setTextViewText(R.id.widget_header, s.header.ifBlank { "临近课程" })
             views.setOnClickPendingIntent(R.id.widget_root, openApp(context))
@@ -75,33 +119,9 @@ class TodayWidgetProvider : AppWidgetProvider() {
             views.setViewVisibility(R.id.widget_empty, View.GONE)
             views.setViewVisibility(R.id.widget_courses, View.VISIBLE)
             views.removeAllViews(R.id.widget_courses)
-            val shown = s.courses.take(limit.coerceAtLeast(1))
+            val shown = s.courses.take(m.rows.coerceAtLeast(1))
             shown.forEach { course ->
-                val row = RemoteViews(context.packageName, R.layout.widget_course_row)
-                row.setTextViewText(R.id.widget_course_time, course.time)
-                row.setTextViewText(R.id.widget_course_name, course.name)
-                row.setTextViewText(
-                    R.id.widget_course_room,
-                    listOf(course.whenLabel, course.room).filter { it.isNotBlank() }.joinToString(" · ")
-                )
-                row.setTextViewText(R.id.widget_course_detail, course.detail)
-                row.setTextViewText(R.id.widget_course_flag, course.flag)
-                row.setViewVisibility(
-                    R.id.widget_course_detail,
-                    if (course.detail.isBlank()) View.GONE else View.VISIBLE
-                )
-                row.setViewVisibility(
-                    R.id.widget_course_flag,
-                    if (course.flag.isBlank()) View.GONE else View.VISIBLE
-                )
-                if (course.ongoing) {
-                    row.setInt(
-                        R.id.widget_course_row,
-                        "setBackgroundColor",
-                        context.getColor(R.color.widget_now_bg)
-                    )
-                }
-                views.addView(R.id.widget_courses, row)
+                views.addView(R.id.widget_courses, buildRow(context, course, m))
             }
 
             val hidden = s.hiddenCount + (s.courses.size - shown.size)
@@ -112,6 +132,43 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.widget_more, View.GONE)
             }
             return views
+        }
+
+        private fun buildRow(context: Context, course: WidgetCourse, m: Metrics): RemoteViews {
+            val row = RemoteViews(context.packageName, R.layout.widget_course_row)
+            val startTime = course.time.substringBefore('\n')
+            val place = listOf(course.whenLabel, course.room).filter { it.isNotBlank() }
+
+            if (m.compact) {
+                // 窄尺寸下时间列挤占课程名空间，改为把开始时间并入地点行
+                row.setViewVisibility(R.id.widget_course_time, View.GONE)
+                row.setTextViewText(R.id.widget_course_room, (listOf(startTime) + place).joinToString(" · "))
+            } else {
+                row.setViewVisibility(R.id.widget_course_time, View.VISIBLE)
+                row.setTextViewText(R.id.widget_course_time, course.time)
+                row.setTextViewText(R.id.widget_course_room, place.joinToString(" · "))
+            }
+
+            row.setTextViewText(R.id.widget_course_name, course.name)
+            row.setTextViewText(R.id.widget_course_detail, course.detail)
+            row.setViewVisibility(
+                R.id.widget_course_detail,
+                if (m.showDetail && course.detail.isNotBlank()) View.VISIBLE else View.GONE
+            )
+            row.setTextViewText(R.id.widget_course_flag, course.flag)
+            row.setViewVisibility(
+                R.id.widget_course_flag,
+                if (course.flag.isBlank()) View.GONE else View.VISIBLE
+            )
+            if (course.ongoing) {
+                // 换用带圆角的背景资源，避免纯色背景覆盖后变成直角
+                row.setInt(
+                    R.id.widget_course_row,
+                    "setBackgroundResource",
+                    R.drawable.widget_row_now_bg
+                )
+            }
+            return row
         }
 
         private fun openApp(context: Context): PendingIntent {

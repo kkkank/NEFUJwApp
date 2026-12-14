@@ -318,25 +318,25 @@ private fun GradeSection(vm: AppViewModel) {
         }
 
         when {
-                grade != null -> {
-                    if (vm.gradeLoginExpired) {
-                        LoginExpiredHint(
-                            onClick = { vm.requireLoginThen { vm.loadGrades(vm.gradeTerm.ifBlank { null }, vm.gradeKind.ifBlank { null }) } }
-                        )
-                    }
-                    if (grade.rows.isEmpty()) EmptyView("当前条件下暂无成绩记录")
-                    else DataTableList(
-                        headers = grade.headers,
-                        rows = grade.rows,
-                        onAddCalendar = null,
-                        onViewDetail = { idx -> detailIndex = idx }
+            grade != null -> {
+                if (vm.gradeLoginExpired) {
+                    LoginExpiredHint(
+                        onClick = { vm.requireLoginThen { vm.loadGrades(vm.gradeTerm.ifBlank { null }, vm.gradeKind.ifBlank { null }) } }
                     )
                 }
-                vm.gradeLoading -> LoadingView("正在加载成绩…")
-                vm.gradeError != null -> ErrorView(vm.gradeError ?: "", onRetry = {
-                    vm.requireLoginThen { vm.loadGrades() }
-                })
-                else -> EmptyView("暂无数据，请点右上角刷新")
+                if (grade.rows.isEmpty()) EmptyView("当前条件下暂无成绩记录")
+                else DataTableList(
+                    headers = grade.headers,
+                    rows = grade.rows,
+                    onAddCalendar = null,
+                    onViewDetail = { idx -> detailIndex = idx }
+                )
+            }
+            vm.gradeLoading -> LoadingView("正在加载成绩…")
+            vm.gradeError != null -> ErrorView(vm.gradeError ?: "", onRetry = {
+                vm.requireLoginThen { vm.loadGrades() }
+            })
+            else -> EmptyView("暂无数据，请点右上角刷新")
         }
 
         val detailId = vm.gradeDetailIds.getOrNull(detailIndex).orEmpty()
