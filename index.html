@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>林大教务 · NEFUJwApp</title>
+<meta name="description" content="林大教务（NEFUJwApp）——面向东北林业大学教务系统的非官方 Android 客户端，提供课表、考试、成绩查询与桌面小组件。">
+<style>
+  :root{
+    --bg:#0f1419; --bg-soft:#161d24; --card:#1a232b; --line:#2a353e;
+    --text:#e6edf3; --muted:#9aa7b2; --brand:#3fb950; --brand-2:#2ea043;
+    --shadow:0 12px 40px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:var(--bg); color:var(--text); line-height:1.7; -webkit-font-smoothing:antialiased;
+  }
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+
+  /* 顶栏 */
+  header{
+    position:sticky;top:0;z-index:20;backdrop-filter:blur(12px);
+    background:rgba(15,20,25,.8);border-bottom:1px solid var(--line);
+  }
+  .nav{display:flex;align-items:center;justify-content:space-between;height:64px}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px}
+  .logo .mark{
+    width:30px;height:30px;border-radius:8px;display:grid;place-items:center;
+    background:linear-gradient(135deg,var(--brand),var(--brand-2));color:#06210d;font-size:16px;
+  }
+  .nav-links{display:flex;gap:26px;font-size:14px;color:var(--muted)}
+  .nav-links a:hover{color:var(--text)}
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    padding:11px 20px;border-radius:10px;font-size:14px;font-weight:600;
+    transition:transform .15s ease,filter .15s ease;border:1px solid transparent;
+  }
+  .btn:hover{transform:translateY(-2px)}
+  .btn-primary{background:var(--brand);color:#06210d}
+  .btn-primary:hover{filter:brightness(1.08)}
+  .btn-ghost{background:transparent;border-color:var(--line);color:var(--text)}
+  .btn-ghost:hover{border-color:var(--muted)}
+  .btn-sm{padding:8px 16px;font-size:13px}
+
+  /* Hero */
+  .hero{padding:88px 0 72px;position:relative;overflow:hidden}
+  .hero::before{
+    content:"";position:absolute;top:-160px;left:50%;transform:translateX(-50%);
+    width:760px;height:520px;border-radius:50%;
+    background:radial-gradient(circle,rgba(63,185,80,.14),transparent 68%);pointer-events:none;
+  }
+  .hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:56px;align-items:center;position:relative}
+  .badge{
+    display:inline-block;padding:5px 12px;border:1px solid var(--brand-2);color:var(--brand);
+    border-radius:999px;font-size:12px;margin-bottom:20px;
+  }
+  h1{font-size:clamp(38px,6vw,60px);line-height:1.1;letter-spacing:-1px;margin-bottom:18px}
+  h1 .accent{color:var(--brand)}
+  .lead{font-size:18px;color:var(--muted);max-width:520px;margin-bottom:30px}
+  .hero-actions{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:22px}
+  .meta{font-size:13px;color:var(--muted)}
+  .meta code{background:var(--card);padding:2px 7px;border-radius:5px;color:var(--text)}
+
+  /* 手机预览（纯 CSS） */
+  .phone{
+    width:280px;height:560px;margin:0 auto;border-radius:38px;padding:12px;
+    background:linear-gradient(160deg,#2a353e,#11181e);box-shadow:var(--shadow);
+    border:2px solid #33414b;position:relative;
+  }
+  .phone::before{
+    content:"";position:absolute;top:16px;left:50%;transform:translateX(-50%);
+    width:90px;height:22px;border-radius:14px;background:#05090c;z-index:2;
+  }
+  .screen{height:100%;border-radius:28px;background:var(--bg-soft);overflow:hidden;padding:44px 12px 12px}
+  .s-head{font-size:13px;font-weight:700;margin-bottom:10px;padding:0 4px}
+  .s-row{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-bottom:4px}
+  .s-row span{font-size:9px;text-align:center;color:var(--muted);padding:3px 0}
+  .course{
+    border-radius:7px;padding:7px 6px;font-size:9px;line-height:1.35;margin-bottom:5px;
+    border-left:3px solid var(--brand);background:rgba(63,185,80,.12);color:var(--text);min-height:52px;
+  }
+  .course.b2{border-color:#58a6ff;background:rgba(88,166,255,.12)}
+  .course.b3{border-color:#d29922;background:rgba(210,153,34,.12)}
+  .course.b4{border-color:#bc8cff;background:rgba(188,140,255,.12)}
+  .course b{display:block;font-size:10px;margin-bottom:2px}
+  .s-nav{display:flex;justify-content:space-around;border-top:1px solid var(--line);padding-top:9px;margin-top:6px}
+  .s-nav i{width:18px;height:18px;border-radius:5px;background:var(--line);display:block}
+  .s-nav i.on{background:var(--brand)}
+
+  /* 通用区块 */
+  section{padding:76px 0;border-top:1px solid var(--line)}
+  .sec-head{text-align:center;margin-bottom:48px}
+  .sec-head h2{font-size:32px;letter-spacing:-.5px;margin-bottom:10px}
+  .sec-head p{color:var(--muted);max-width:620px;margin:0 auto}
+
+  /* 功能卡片 */
+  .features{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  .feature{
+    background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px;
+    transition:transform .18s ease,border-color .18s ease;
+  }
+  .feature:hover{transform:translateY(-4px);border-color:var(--brand-2)}
+  .feature .ico{
+    width:42px;height:42px;border-radius:11px;display:grid;place-items:center;
+    background:rgba(63,185,80,.12);font-size:20px;margin-bottom:16px;
+  }
+  .feature h3{font-size:17px;margin-bottom:8px}
+  .feature p{font-size:14px;color:var(--muted)}
+
+  /* 技术栈 */
+  .stack{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;max-width:760px;margin:0 auto}
+  .tag{padding:9px 16px;border:1px solid var(--line);border-radius:9px;background:var(--card);font-size:14px}
+
+  /* 技术路径声明 */
+  .notice{
+    max-width:820px;margin:0 auto;background:var(--bg-soft);border:1px solid var(--line);
+    border-left:4px solid var(--brand);border-radius:14px;padding:28px 30px;
+  }
+  .notice h3{margin-bottom:14px;font-size:19px}
+  .notice ul{list-style:none}
+  .notice li{position:relative;padding-left:22px;margin-bottom:11px;color:var(--muted);font-size:14px}
+  .notice li::before{content:"✓";position:absolute;left:0;color:var(--brand);font-weight:700}
+  .notice li:last-child{margin-bottom:0}
+
+  /* 下载区 */
+  .download{text-align:center}
+  .download .ver{font-size:13px;color:var(--muted);margin-bottom:22px}
+  .download .ver code{color:var(--brand);background:var(--card);padding:3px 9px;border-radius:6px}
+  .download .actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+  .download .note{font-size:12px;color:var(--muted);margin-top:18px}
+
+  footer{border-top:1px solid var(--line);padding:30px 0;text-align:center;color:var(--muted);font-size:13px}
+  footer a{color:var(--brand)}
+  footer a:hover{text-decoration:underline}
+
+  @media(max-width:820px){
+    .hero-grid{grid-template-columns:1fr;gap:40px}
+    .hero{padding:60px 0 52px}
+    .phone{order:-1}
+    .features{grid-template-columns:1fr}
+    .nav-links{display:none}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a href="#top" class="logo"><span class="mark">林</span>林大教务</a>
+    <nav class="nav-links">
+      <a href="#features">功能</a>
+      <a href="#stack">技术</a>
+      <a href="#notice">技术路径</a>
+      <a href="#download">下载</a>
+    </nav>
+    <a class="btn btn-primary btn-sm" href="#download">下载 APK</a>
+  </div>
+</header>
+
+<main id="top">
+  <div class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="badge">v1.97 · 非官方开源客户端</span>
+        <h1>林大教务<br><span class="accent">NEFUJwApp</span></h1>
+        <p class="lead">面向东北林业大学教务系统的 Android 客户端。课表、考试、成绩一屏掌握，离线缓存优先，配合桌面小组件随时查看临近课程。</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/kkkank/NEFUJwApp/releases/latest">下载最新版本</a>
+          <a class="btn btn-ghost" href="https://github.com/kkkank/NEFUJwApp">查看源码</a>
+        </div>
+        <p class="meta">Kotlin · Jetpack Compose · Android WebView · 目标 API <code>36</code></p>
+      </div>
+      <div class="phone" aria-label="应用界面示意图">
+        <div class="screen">
+          <div class="s-head">我的课表 · 第 3 周</div>
+          <div class="s-row"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span></div>
+          <div class="course"><b>高等数学</b>1-2 节 · 教学楼</div>
+          <div class="course b2"><b>数据结构</b>3-4 节 · 实验楼</div>
+          <div class="course b3"><b>线性代数</b>5-6 节 · 教学楼</div>
+          <div class="course b4"><b>体育</b>7-8 节 · 操场</div>
+          <div class="course b2"><b>英语</b>3-4 节 · 教学楼</div>
+          <div class="s-nav"><i class="on"></i><i></i><i></i></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <section id="features">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>功能特性</h2>
+        <p>围绕日常教务场景设计，数据优先本地缓存，网络不可用时依旧可查。</p>
+      </div>
+      <div class="features">
+        <div class="feature"><div class="ico">📅</div><h3>周课表</h3><p>按周展示课程、节次与教室，支持切换周次、导出课表，并可一键创建桌面小组件。</p></div>
+        <div class="feature"><div class="ico">📝</div><h3>考试与成绩</h3><p>考试安排与课程成绩查询，缓存优先、后台刷新；考试时间可写入手机系统日历。</p></div>
+        <div class="feature"><div class="ico">🧰</div><h3>教务工具</h3><p>应用内访问完整网页版教务系统，集成成绩查询、培养方案、选课中心等常用入口。</p></div>
+        <div class="feature"><div class="ico">🔐</div><h3>自动登录</h3><p>保存账号后启动静默登录；密码使用 AndroidKeyStore 的 AES-GCM 密钥加密保存在本机。</p></div>
+        <div class="feature"><div class="ico">📊</div><h3>桌面小组件</h3><p>在桌面显示临近课程，包含课程名、日期、节次、教室与教师信息。</p></div>
+        <div class="feature"><div class="ico">⬆️</div><h3>更新检测</h3><p>启动时静默检查 GitHub Release，发现新版本时提示前往下载，不打断正常使用。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="stack">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>技术栈</h2>
+        <p>原生 Android 实现，无第三方统计、分析或广告服务。</p>
+      </div>
+      <div class="stack">
+        <span class="tag">Kotlin</span>
+        <span class="tag">Jetpack Compose</span>
+        <span class="tag">Material 3</span>
+        <span class="tag">Android WebView</span>
+        <span class="tag">CookieManager</span>
+        <span class="tag">SharedPreferences</span>
+        <span class="tag">RemoteViews</span>
+        <span class="tag">AndroidKeyStore · AES-GCM</span>
+        <span class="tag">Gradle Kotlin DSL</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="notice">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>技术路径说明</h2>
+        <p>本项目为第三方个人开发的学习交流作品，与学校及教务系统官方无隶属关系。</p>
+      </div>
+      <div class="notice">
+        <h3>合规与边界</h3>
+        <ul>
+          <li>教务数据由 WebView 正常加载用户本人已登录的教务页面，脚本仅读取当前 DOM 中页面本身已呈现的信息，账号由使用者自行输入，不绕过登录鉴权。</li>
+          <li>不构造登录请求、不伪造接口参数、不访问需要额外权限的接口，不使用抓包、越权参数注入或绕过服务端校验等手段。</li>
+          <li>应用内工具入口以 WebView 展示教务官方页面，用户行为受教务系统自身权限体系约束。</li>
+          <li>更新检测仅访问公开 GitHub Releases 接口比对版本号，不涉及任何教务数据；应用不上传、不共享用户隐私数据。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="download" class="download">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>开始使用</h2>
+        <p class="ver">当前版本 <code>v1.97</code> · Android 8.0（API 26）及以上 · 目标 API 36</p>
+      </div>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/kkkank/NEFUJwApp/releases/latest">下载 APK</a>
+        <a class="btn btn-ghost" href="https://github.com/kkkank/NEFUJwApp/releases">全部版本</a>
+        <a class="btn btn-ghost" href="https://github.com/kkkank/NEFUJwApp">GitHub 仓库</a>
+      </div>
+      <p class="note">使用本应用产生的任何后果由使用者自行承担。</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    NEFUJwApp · 林大教务 —— 非官方个人项目 · <a href="https://github.com/kkkank/NEFUJwApp">开源地址</a>
+  </div>
+</footer>
+
+</body>
+</html>
