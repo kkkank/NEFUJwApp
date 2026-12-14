@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">林大教务</string>
+    <string name="widget_today_label">临近课程</string>
+    <string name="widget_today_desc">显示最近即将开始的课程、日期、节次、教室和教师，点击打开林大教务</string>
+</resources>

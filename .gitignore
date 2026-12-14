@@ -1,0 +1,24 @@
+# Gradle / 构建产物
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# 签名密钥与凭证
+*.jks
+*.keystore
+*keystore.properties
+signing.properties
+
+# 系统
+.DS_Store
+Thumbs.db

@@ -1,0 +1,228 @@
+package com.lindajw.app.ui
+
+import android.widget.Toast
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.lindajw.app.AppViewModel
+import com.lindajw.app.data.AppSettings
+import com.lindajw.app.data.AutoLoginHelper
+import com.lindajw.app.data.WebLoader
+import com.lindajw.app.ui.exam.ExamScreen
+import com.lindajw.app.ui.home.HomeScreen
+import com.lindajw.app.ui.login.LoginScreen
+import com.lindajw.app.ui.tools.ToolsScreen
+
+@Composable
+fun AppRoot() {
+    val context = LocalContext.current
+    var loggedIn by rememberSaveable { mutableStateOf(false) }
+    var showManualLogin by rememberSaveable { mutableStateOf(false) }
+    var loginKey by remember { mutableIntStateOf(0) }
+    var startupGate by remember { mutableIntStateOf(0) }
+    val vm: AppViewModel = viewModel()
+
+    /** 进入手动登录页（仅无法自动登录时）。 */
+    fun showLogin() {
+        showManualLogin = true
+        loggedIn = false
+        loginKey++
+    }
+
+    fun toast(msg: String) {
+        Toast.makeText(context.applicationContext, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * 后台自动登录：成功后刷新数据并执行被搁置的操作。
+     * @param startup 启动场景：缓存为当前学年则只从缓存恢复；会话失效重登传 false，始终联网刷新。
+     */
+    fun backgroundAutoLogin(startup: Boolean = false) {
+        val accounts = AppSettings.accounts.value
+        if (accounts.isEmpty()) {
+            showLogin()
+            return
+        }
+        val account = accounts.firstOrNull { it.account == AppSettings.lastAccount.value }
+            ?: accounts.first()
+        AutoLoginHelper.login(
+            context,
+            account,
+            onSuccess = {
+                val pending = vm.consumePendingLoginAction()
+                vm.resetForRelogin()
+                val refresh = !startup || !vm.isCachedTimetableCurrentYear()
+                if (refresh) vm.loadTimetable() else vm.initTimetable()
+                loggedIn = true
+                showManualLogin = false
+                pending?.invoke()
+            },
+            onFailure = { msg ->
+                vm.clearSessionExpired()
+                toast("自动登录未成功：$msg，请手动登录")
+                showLogin()
+            }
+        )
+    }
+
+    LaunchedEffect(startupGate) {
+        if (!AppSettings.disclaimerAgreed.value) return@LaunchedEffect
+        if (AppSettings.accounts.value.isEmpty()) {
+            showLogin()
+            return@LaunchedEffect
+        }
+        val allowAuto = AppSettings.canAutoLogin()
+        val hasCache = vm.hasCachedTimetable()
+        if (hasCache || allowAuto) loggedIn = true
+        if (!vm.isNetworkAvailable()) return@LaunchedEffect
+        if (allowAuto) {
+            backgroundAutoLogin(startup = true)
+            return@LaunchedEffect
+        }
+        WebLoader.checkLoggedIn(context) { ok ->
+            when (ok) {
+                true -> {
+                    loggedIn = true
+                    showManualLogin = false
+                    if (!vm.isCachedTimetableCurrentYear()) vm.loadTimetable()
+                }
+                false -> showLogin()
+                null -> { /* 保持现状 */ }
+            }
+        }
+    }
+
+    LaunchedEffect(vm.sessionExpired) {
+        if (!vm.sessionExpired) return@LaunchedEffect
+        if (AppSettings.canAutoLogin()) {
+            backgroundAutoLogin()
+        } else {
+            showLogin()
+        }
+    }
+
+    if (!AppSettings.disclaimerAgreed.value) {
+        DisclaimerDialog(onAgree = {
+            AppSettings.agreeDisclaimer()
+            startupGate++
+        })
+    }
+
+    when {
+        showManualLogin -> key(loginKey) {
+            LoginScreen(
+                onLoginSuccess = {
+                    val pending = vm.consumePendingLoginAction()
+                    vm.resetForRelogin()
+                    vm.loadTimetable()
+                    loggedIn = true
+                    showManualLogin = false
+                    pending?.invoke()
+                }
+            )
+        }
+        else -> MainScaffold(vm)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainScaffold(vm: AppViewModel) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        vm.initTimetable()
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            NavigationBar {
+                val items = listOf(
+                    Triple("主页", Icons.Filled.Home, 0),
+                    Triple("考试", Icons.Filled.DateRange, 1),
+                    Triple("工具", Icons.Filled.Build, 2)
+                )
+                items.forEach { (label, icon, index) ->
+                    NavigationBarItem(
+                        selected = tab == index,
+                        onClick = { tab = index },
+                        icon = { Icon(icon, contentDescription = label) },
+                        label = { Text(label) }
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            when (tab) {
+                0 -> HomeScreen(vm)
+                1 -> ExamScreen(vm)
+                else -> ToolsScreen(vm = vm, onLoginRequired = { vm.markLoginRequired() })
+            }
+        }
+    }
+}
+
+/** 首次启动免责声明，确认后才能继续使用。 */
+@Composable
+private fun DisclaimerDialog(onAgree: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = { /* 不可通过点外部取消，必须显式确认 */ },
+        title = { Text("免责声明") },
+        text = {
+            Column {
+                val intro = "欢迎使用本应用。在开始使用前，请阅读并同意以下声明："
+                val points = listOf(
+                    "• 功能原理：本应用仅通过解析教务系统公开页面的 DOM 结构实现课表、考试、成绩等信息的展示，所有数据均来自教务系统页面本身的呈现。",
+                    "• 隐私保护：账号密码仅使用系统密钥加密保存在本机，不上传、不共享给任何第三方服务器；应用不会收集或上传您的个人隐私信息。",
+                    "• 使用性质：本应用为第三方个人开发的学习交流作品，与学校及教务系统官方无关，仅供交流学习使用，请勿用于任何商业用途。",
+                    "• 风险提示：使用本应用产生的任何后果由使用者自行承担。若您不同意上述内容，请不要使用本应用。"
+                )
+                Text(intro, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(10.dp))
+                points.forEachIndexed { i, point ->
+                    if (i > 0) Spacer(Modifier.height(6.dp))
+                    Text(point, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onAgree) { Text("同意并继续") }
+        },
+        dismissButton = null,
+        modifier = Modifier.fillMaxWidth()
+    )
+}

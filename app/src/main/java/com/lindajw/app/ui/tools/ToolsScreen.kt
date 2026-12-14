@@ -1,0 +1,392 @@
+package com.lindajw.app.ui.tools
+
+import android.annotation.SuppressLint
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Create
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import com.lindajw.app.ui.common.CaptionText
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.lindajw.app.AppViewModel
+import com.lindajw.app.data.WebLoader
+import com.lindajw.app.ui.settings.SettingsScreen
+
+/** 工具条目：教务系统功能页面路径。 */
+data class Tool(
+    val title: String,
+    val desc: String,
+    val path: String,
+    val icon: ImageVector
+)
+
+/** 网页版教务主页：完整桌面站点，沿用 WebView Cookie。 */
+private const val FULL_WEB_HOME_PATH = "/jsxsd/framework/xsMainV.htmlx"
+
+private val TOOLS = listOf(
+    Tool("网页版教务系统", "在应用内访问完整教务系统", FULL_WEB_HOME_PATH, Icons.Filled.Home),
+    Tool("课程成绩查询", "按课程筛选成绩与绩点", "/jsxsd/kscj/cjcx_frm", Icons.Filled.Star),
+    Tool("培养方案", "查看专业培养方案", "/jsxsd/pyfa/pyfa_query", Icons.AutoMirrored.Filled.List),
+    Tool("学生选课中心", "查看选课轮次并进入选课", "/jsxsd/xsxk/xklc_list", Icons.Filled.Create),
+    Tool("教室使用情况", "教师教室借用查询", "/jsxsd/kbxx/jsjy_query", Icons.Filled.Place),
+    Tool("应用设置", "自动登录与主题色", "", Icons.Filled.Settings)
+)
+
+@Composable
+fun ToolsScreen(vm: AppViewModel, onLoginRequired: () -> Unit = {}) {
+    var current by remember { mutableStateOf<Tool?>(null) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    when {
+        settingsOpen -> SettingsScreen(onBack = { settingsOpen = false })
+        current != null -> ToolWebView(
+            current!!,
+            onClose = { current = null },
+            onLoginRequired = onLoginRequired
+        )
+        else -> ToolsList(onOpen = { tool ->
+            if (tool.path.isBlank()) settingsOpen = true else current = tool
+        })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ToolsList(onOpen: (Tool) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(title = { Text("工具") })
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(TOOLS.size) { i ->
+                val tool = TOOLS[i]
+                Card(
+                    onClick = { onOpen(tool) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Row(
+                        Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Icon(
+                                tool.icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(10.dp).size(22.dp)
+                            )
+                        }
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text(tool.title, style = MaterialTheme.typography.titleMedium)
+                            CaptionText(tool.desc)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 高度修复：解除 html/body 及表格父链的高度限制与裁剪，让内容撑开文档。 */
+private val HEIGHT_FIX_JS = """
+(function(){
+  var css = ''
+    + 'html,body{height:auto!important;min-height:100%!important;max-height:none!important;overflow:visible!important;display:block!important;}'
+    + '.qz-body{height:auto!important;min-height:100%!important;max-height:none!important;overflow:visible!important;display:block!important;}'
+    + '.dayTable,.dayTable.clearfix{height:auto!important;min-height:0!important;overflow:visible!important;display:block!important;}'
+    + '.layui-table-content,.layui-table-view,.layui-table-box{height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;}'
+    + '.layui-table-body,.layui-table-main{height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;position:static!important;}'
+    + 'table.layui-table{height:auto!important;width:100%!important;max-width:100%!important;table-layout:auto!important;}';
+  var st = document.getElementById('__jw_height_fix');
+  if(!st){ st = document.createElement('style'); st.id = '__jw_height_fix'; (document.head||document.documentElement).appendChild(st); }
+  st.textContent = css;
+  function apply(){
+    try{
+      var sels = ['html','body','.qz-body','.dayTable','.layui-table-content','.layui-table-view','.layui-table-box','.layui-table-body','.layui-table-main'];
+      for(var s=0;s<sels.length;s++){
+        var els = document.querySelectorAll(sels[s]);
+        for(var i=0;i<els.length;i++){
+          els[i].style.setProperty('height','auto','important');
+          els[i].style.setProperty('min-height','0px','important');
+          els[i].style.setProperty('max-height','none','important');
+          els[i].style.setProperty('overflow','visible','important');
+        }
+      }
+      var tbls = document.querySelectorAll('table.layui-table');
+      for(var j=0;j<tbls.length;j++) tbls[j].style.setProperty('height','auto','important');
+    }catch(e){}
+  }
+  apply();
+})()
+""".trimIndent()
+
+/** 宽度修复：把全宽容器撑到 innerWidth，使页面铺满视口。 */
+private val WIDTH_FIX_JS = """
+(function(){
+  try{
+    var vw = window.innerWidth || document.documentElement.clientWidth;
+    var roots = [document.documentElement, document.body];
+    var rs = document.querySelectorAll('.qz-body,.index-header,.index-main,.search-content,.dayTable,.layui-fluid');
+    for (var i = 0; i < rs.length; i++) roots.push(rs[i]);
+    for (var j = 0; j < roots.length; j++) {
+      var e = roots[j];
+      if (!e) continue;
+      e.style.setProperty('width', vw + 'px', 'important');
+      e.style.setProperty('min-width', vw + 'px', 'important');
+      e.style.setProperty('max-width', 'none', 'important');
+    }
+  }catch(e){}
+})()
+""".trimIndent()
+
+/** 桌面环境伪装：覆盖 UA-CH 的 mobile/platform 属性。 */
+private val DESKTOP_ENV_JS = """
+(function(){
+  try{ Object.defineProperty(navigator,'platform',{get:function(){return 'Win32';},configurable:true}); }catch(e){}
+  try{
+    var brands=[{brand:'Not(A:Brand',version:'8'},{brand:'Chromium',version:'124'},{brand:'Google Chrome',version:'124'}];
+    var uad={brands:brands,mobile:false,platform:'Windows'};
+    uad.getHighEntropyValues=function(){return Promise.resolve({architecture:'x86',bitness:'64',brands:brands,mobile:false,model:'',platform:'Windows',platformVersion:'10.0.0',uaFullVersion:'124.0.0.0',wow64:false});};
+    Object.defineProperty(navigator,'userAgentData',{get:function(){return uad;},configurable:true});
+  }catch(e){}
+})()
+""".trimIndent()
+
+/** 主页框架修复：把根容器撑到视口高度，仅在存在 #person 框架时注入。 */
+private val HOME_FRAME_FIX_JS = """
+(function(){
+  if (!document.getElementById('person')) return;
+  try{
+    var vh = window.innerHeight || document.documentElement.clientHeight;
+    var roots = [document.documentElement, document.body];
+    var qb = document.querySelector('.qz-body');
+    if (qb) roots.push(qb);
+    for (var i = 0; i < roots.length; i++) {
+      var e = roots[i];
+      if (!e) continue;
+      e.style.setProperty('height', vh + 'px', 'important');
+      e.style.setProperty('min-height', vh + 'px', 'important');
+    }
+    var im = document.querySelector('.index-main');
+    if (im) {
+      im.style.setProperty('height', Math.max(0, vh - 56) + 'px', 'important');
+      im.style.setProperty('min-height', Math.max(0, vh - 56) + 'px', 'important');
+    }
+    var mr = document.querySelector('.main-right');
+    if (mr) mr.style.setProperty('height', '100%', 'important');
+    var mrc = document.querySelector('.main-right-content');
+    if (mrc) {
+      mrc.style.setProperty('height', 'calc(100% - 40px)', 'important');
+      mrc.style.setProperty('overflow-y', 'auto', 'important');
+    }
+    var pf = document.getElementById('person');
+    if (pf) {
+      pf.style.setProperty('width', '100%', 'important');
+      pf.style.setProperty('height', '100%', 'important');
+    }
+  }catch(e){}
+})()
+""".trimIndent()
+
+/** 教室使用页修复：放宽缩放上限、用 innerWidth 撑开容器，表格允许横向滚动。 */
+private val KBXY_FIX_JS = """
+(function(){
+  try{
+    var vm = document.querySelector('meta[name=viewport]');
+    if (vm) {
+      var c = vm.getAttribute('content') || '';
+      var nc = c.replace(/user-scalable\s*=\s*(no|0)/gi, 'user-scalable=yes')
+                .replace(/maximum-scale\s*=\s*([0-9.]+)/gi, 'maximum-scale=5')
+                .replace(/minimum-scale\s*=\s*([0-9.]+)/gi, 'minimum-scale=0.5');
+      if (nc !== c) vm.setAttribute('content', nc);
+    }
+  }catch(e){}
+  try{
+    var vw = window.innerWidth || document.documentElement.clientWidth;
+    var roots = [document.documentElement, document.body];
+    var rs = document.querySelectorAll('.qz-body,.dayTable,.search-content');
+    for (var i = 0; i < rs.length; i++) roots.push(rs[i]);
+    for (var j = 0; j < roots.length; j++) {
+      var e = roots[j];
+      if (!e) continue;
+      e.style.setProperty('width', vw + 'px', 'important');
+      e.style.setProperty('min-width', vw + 'px', 'important');
+      e.style.setProperty('max-width', 'none', 'important');
+    }
+  }catch(e){}
+  try{
+    var tables = document.querySelectorAll('table');
+    var best = null, bestN = 0;
+    for (var i = 0; i < tables.length; i++) {
+      var n = tables[i].querySelectorAll('tbody tr').length;
+      if (n > bestN) { bestN = n; best = tables[i]; }
+    }
+    if (best && bestN > 0) {
+      best.style.setProperty('width', '100%', 'important');
+      best.style.setProperty('max-width', 'none', 'important');
+      var p = best.parentElement;
+      while (p && p !== document.documentElement) {
+        var cs = window.getComputedStyle(p);
+        if (cs.overflowX === 'hidden' || cs.overflowY === 'hidden') {
+          p.style.setProperty('overflow-x', 'auto', 'important');
+          p.style.setProperty('overflow-y', 'visible', 'important');
+        }
+        p = p.parentElement;
+      }
+    }
+  }catch(e){}
+})()
+""".trimIndent()
+
+/** 应用内浏览器：WebView 配置、缩放与 CSS 布局修复；教室使用页另注入 KBXY_FIX_JS。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun ToolWebView(
+    tool: Tool,
+    onClose: () -> Unit,
+    onLoginRequired: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    var canGoBack by remember { mutableStateOf(false) }
+    var progress by remember { mutableIntStateOf(0) }
+    var loginFormDetected by remember(tool.path) { mutableStateOf(false) }
+    val isKbxy = tool.path == "/jsxsd/kbxx/jsjy_query"
+    val isFullWeb = tool.path == FULL_WEB_HOME_PATH
+
+    val webView = remember(tool.path) {
+        WebView(context.applicationContext).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            if (isFullWeb) settings.userAgentString = WebLoader.DESKTOP_UA
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = false
+            settings.setSupportZoom(true)
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
+            setInitialScale(100)
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView, newProgress: Int) {
+                    progress = newProgress
+                }
+            }
+            webViewClient = object : WebViewClient() {
+                private var pollActive = false
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    canGoBack = view.canGoBack()
+                }
+                override fun onPageFinished(view: WebView, url: String) {
+                    canGoBack = view.canGoBack()
+                    if (!loginFormDetected) {
+                        view.evaluateJavascript(
+                            "(function(){var a=document.getElementById('userAccount');var p=document.getElementById('userPassword');return !!(a&&p);})()"
+                        ) { result ->
+                            if (!loginFormDetected && result?.trim() == "true") {
+                                loginFormDetected = true
+                                onLoginRequired()
+                            }
+                        }
+                    }
+                    view.evaluateJavascript(DESKTOP_ENV_JS, null)
+                    view.evaluateJavascript(HEIGHT_FIX_JS, null)
+                    view.evaluateJavascript(WIDTH_FIX_JS, null)
+                    view.evaluateJavascript(HOME_FRAME_FIX_JS, null)
+                    if (isKbxy) view.evaluateJavascript(KBXY_FIX_JS, null)
+                    if (!pollActive) {
+                        pollActive = true
+                        fun poll() {
+                            view.postDelayed({
+                                view.evaluateJavascript(HEIGHT_FIX_JS, null)
+                                view.evaluateJavascript(WIDTH_FIX_JS, null)
+                                view.evaluateJavascript(HOME_FRAME_FIX_JS, null)
+                                if (isKbxy) view.evaluateJavascript(KBXY_FIX_JS, null)
+                                poll()
+                            }, 1200)
+                        }
+                        poll()
+                    }
+                }
+            }
+            loadUrl(WebLoader.BASE_URL + tool.path)
+        }
+    }
+
+    DisposableEffect(webView) {
+        onDispose { webView.destroy() }
+    }
+
+    BackHandler(enabled = true) {
+        if (canGoBack) {
+            webView.goBack()
+        } else {
+            onClose()
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text(tool.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            navigationIcon = {
+                IconButton(onClick = { if (canGoBack) webView.goBack() else onClose() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                }
+            },
+            actions = {
+                IconButton(onClick = { webView.reload() }) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "刷新")
+                }
+            }
+        )
+        if (progress < 100) {
+            LinearProgressIndicator(
+                progress = { progress / 100f },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        AndroidView(
+            factory = { webView },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
