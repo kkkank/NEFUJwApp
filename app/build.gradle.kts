@@ -12,8 +12,8 @@ android {
         applicationId = "com.lindajw.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 97
-        versionName = "1.96"
+        versionCode = 98
+        versionName = "1.97"
     }
 
     signingConfigs {

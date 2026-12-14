@@ -1,5 +1,7 @@
 package com.lindajw.app.ui.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,8 +34,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.lindajw.app.data.AppSettings
+import com.lindajw.app.data.UpdateChecker
 import com.lindajw.app.ui.common.CaptionText
 import com.lindajw.app.ui.theme.AppPalettes
 
@@ -41,6 +45,7 @@ import com.lindajw.app.ui.theme.AppPalettes
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
     BackHandler(enabled = true) { onBack() }
+    val context = LocalContext.current
     Scaffold(
         topBar = {
             TopAppBar(
@@ -155,6 +160,34 @@ fun SettingsScreen(onBack: () -> Unit) {
                                     .background(palette.dark.primary, CircleShape)
                             )
                         }
+                    }
+                }
+            }
+
+            Text(
+                "项目信息",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Card(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("林大教务 · NEFUJwApp", style = MaterialTheme.typography.bodyLarge)
+                    CaptionText("当前版本：${UpdateChecker.currentVersion(context)}")
+                    CaptionText("技术路径：通过 WebView 加载教务系统页面并解析 DOM，数据来自页面本身呈现")
+                    CaptionText("本项目为第三方个人开发，与学校及教务系统官方无关，仅供学习交流")
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(UpdateChecker.REPO_URL))
+                                )
+                            }
+                        }
+                    ) {
+                        Text("查看开源仓库")
                     }
                 }
             }

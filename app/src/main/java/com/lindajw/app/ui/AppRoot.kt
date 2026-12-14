@@ -1,5 +1,7 @@
 package com.lindajw.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +41,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lindajw.app.AppViewModel
 import com.lindajw.app.data.AppSettings
 import com.lindajw.app.data.AutoLoginHelper
+import com.lindajw.app.data.UpdateChecker
+import com.lindajw.app.data.UpdateInfo
 import com.lindajw.app.data.WebLoader
 import com.lindajw.app.ui.exam.ExamScreen
 import com.lindajw.app.ui.home.HomeScreen
@@ -52,7 +56,15 @@ fun AppRoot() {
     var showManualLogin by rememberSaveable { mutableStateOf(false) }
     var loginKey by remember { mutableIntStateOf(0) }
     var startupGate by remember { mutableIntStateOf(0) }
+    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     val vm: AppViewModel = viewModel()
+
+    // 启动时静默检测更新：失败或无新版本均不提示
+    LaunchedEffect(Unit) {
+        if (vm.isNetworkAvailable()) {
+            UpdateChecker.check(context) { info -> updateInfo = info }
+        }
+    }
 
     /** 进入手动登录页（仅无法自动登录时）。 */
     fun showLogin() {
@@ -154,6 +166,34 @@ fun AppRoot() {
             )
         }
         else -> MainScaffold(vm)
+    }
+
+    updateInfo?.let { info ->
+        AlertDialog(
+            onDismissRequest = { updateInfo = null },
+            title = { Text("发现新版本") },
+            text = {
+                Column {
+                    Text("当前版本：${UpdateChecker.currentVersion(context)}")
+                    Text("最新版本：${info.version}")
+                    if (info.notes.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(info.notes, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.url)))
+                    }
+                    updateInfo = null
+                }) { Text("前往下载") }
+            },
+            dismissButton = {
+                TextButton(onClick = { updateInfo = null }) { Text("稍后") }
+            }
+        )
     }
 }
 
