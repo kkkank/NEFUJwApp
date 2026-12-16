@@ -195,13 +195,14 @@ object CalendarHelper {
         return intArrayOf(sh, sm, eh, em)
     }
 
-    /** 匹配 "第1-2节" / "1-4节" / "第3节" / 连写 "0506节"。 */
+    /** 匹配 "第1-2节" / "1-4节" / "第3节" / 连写 "0506节"、"050607节"。 */
     private fun parseSectionRange(text: String): Pair<Int, Int>? {
-        val joined = Regex("(?<!\\d)(\\d{2})(\\d{2})\\s*节").find(text)
-        if (joined != null) {
-            val a = joined.groupValues[1].toIntOrNull() ?: 0
-            val b = joined.groupValues[2].toIntOrNull() ?: 0
-            if (a in 1..12 && b in 1..12 && b >= a) return a to b
+        val sequence = Regex("(?<!\\d)((?:0[1-9]|1[0-2]){2,})\\s*节").find(text)
+        if (sequence != null) {
+            val values = sequence.groupValues[1].chunked(2).mapNotNull { it.toIntOrNull() }
+            if (values.size >= 2 && values.all { it in 1..12 }) {
+                return values.first() to values.last()
+            }
         }
         val m = Regex("第?\\s*(\\d{1,2})\\s*[-~—至]\\s*(\\d{1,2})\\s*节").find(text)
             ?: Regex("第\\s*(\\d{1,2})\\s*节").find(text)
