@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 小组件配色对齐应用内 Material 3 绿色主色体系 -->
+    <!-- 小组件渲染前的默认回退配色 -->
     <color name="widget_card_bg">#FFF1F5F0</color>
     <color name="widget_row_bg">#FFFFFFFF</color>
     <color name="widget_now_bg">#FFA0F3C0</color>

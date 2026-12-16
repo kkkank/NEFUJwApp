@@ -37,8 +37,8 @@ object TodaySchedule {
         "18:00" to "18:45", "18:50" to "19:35", "19:40" to "20:25", "20:30" to "21:15"
     )
 
-    /** 直接展示的条数，其余折叠为“+N 节”。 */
-    private const val MAX_ROWS = 3
+    /** 数据层提供的最大条数，实际展示行数由小组件按可用高度决定。 */
+    private const val MAX_ROWS = 6
 
     /** 向后查找的天数，保证跨周末也能看到下一节课。 */
     private const val LOOKAHEAD_DAYS = 14

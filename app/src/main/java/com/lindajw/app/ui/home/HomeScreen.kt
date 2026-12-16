@@ -27,10 +27,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -40,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -105,19 +110,17 @@ fun HomeScreen(vm: AppViewModel) {
     val tt = vm.timetable
     val context = LocalContext.current
     var detail by remember { mutableStateOf<CourseItem?>(null) }
+    var editing by remember { mutableStateOf<CourseItem?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<CourseItem?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("我的课表") },
             actions = {
-                TextButton(onClick = { requestPinWidget(context) }) {
-                    Text("创建桌面组件")
-                }
-                TextButton(
-                    onClick = { vm.exportTimetable() },
-                    enabled = tt?.exportUrl?.isNotBlank() == true && !vm.timetableExporting
-                ) {
-                    Text("导出")
+                IconButton(onClick = { adding = true }) {
+                    Icon(Icons.Filled.Add, contentDescription = "添加课程")
                 }
                 IconButton(onClick = {
                     vm.loadTimetable(
@@ -126,6 +129,31 @@ fun HomeScreen(vm: AppViewModel) {
                     )
                 }) {
                     Icon(Icons.Filled.Refresh, contentDescription = "刷新课表")
+                }
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "更多操作")
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("创建桌面组件") },
+                            onClick = {
+                                menuExpanded = false
+                                requestPinWidget(context)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("导出课表") },
+                            enabled = tt?.exportUrl?.isNotBlank() == true && !vm.timetableExporting,
+                            onClick = {
+                                menuExpanded = false
+                                vm.exportTimetable()
+                            }
+                        )
+                    }
                 }
             }
         )
@@ -162,7 +190,50 @@ fun HomeScreen(vm: AppViewModel) {
     }
 
     detail?.let { course ->
-        CourseDetailSheet(course, onDismiss = { detail = null })
+        CourseDetailSheet(
+            course,
+            onEdit = { editing = course; detail = null },
+            onDelete = { pendingDelete = course; detail = null },
+            onDismiss = { detail = null }
+        )
+    }
+
+    pendingDelete?.let { course ->
+        val isExam = course.id.startsWith("exam|")
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("删除课程") },
+            text = {
+                Text(
+                    if (isExam) {
+                        "「${course.name}」由考试安排生成，无法单独删除。如需隐藏全部考试，可在设置中关闭「考试加入课表」。"
+                    } else {
+                        "确定删除「${course.name}」吗？此操作仅影响本机课表，可在设置中恢复教务原始课表。"
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (!isExam) vm.deleteCourse(course)
+                    pendingDelete = null
+                }) { Text(if (isExam) "知道了" else "删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("取消") }
+            }
+        )
+    }
+
+    if (adding || editing != null) {
+        CourseEditorSheet(
+            initial = editing,
+            onSave = { saved ->
+                vm.saveCourse(saved, editing?.id)
+                adding = false
+                editing = null
+            },
+            onDismiss = { adding = false; editing = null }
+        )
     }
 }
 
@@ -356,7 +427,7 @@ private fun TimetableContent(
                                 )
                             }
                         }
-                        val dayCourses = tt.courses
+                        val dayCourses = vm.effectiveCourses
                             .filter { it.day == day && inWeek(it) && it.sectionStart in 1..12 }
                             .sortedBy { it.sectionStart }
                         val groups = mutableListOf<MutableList<CourseItem>>()
@@ -397,34 +468,57 @@ private fun TimetableContent(
 private fun CourseCard(c: CourseItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val dark = isSystemInDarkTheme()
     val p = PASTELS[abs(c.name.hashCode()) % PASTELS.size]
+    val markColor = when {
+        c.id.startsWith("exam|") -> androidx.compose.ui.graphics.Color(0xFFFF8A65)
+        c.id.startsWith("local|") -> androidx.compose.ui.graphics.Color(0xFF64B5F6)
+        else -> null
+    }
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = if (dark) p.bgDark else p.bgLight,
         modifier = modifier.clickable { onClick() }
     ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                if (c.room.isBlank()) c.name else "${c.name} @${c.room}",
-                color = if (dark) p.fgDark else p.fgLight,
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 8,
-                overflow = TextOverflow.Ellipsis
-            )
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    if (c.room.isBlank()) c.name else "${c.name} @${c.room}",
+                    color = if (dark) p.fgDark else p.fgLight,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 8,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (markColor != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(2.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(markColor)
+                        .border(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.75f), CircleShape)
+                )
+            }
         }
     }
 }
 
-/** 课程详情底部弹窗。 */
+/** 课程详情底部弹窗，可进入编辑或删除。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CourseDetailSheet(course: CourseItem, onDismiss: () -> Unit) {
+private fun CourseDetailSheet(
+    course: CourseItem,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Text(course.name, style = MaterialTheme.typography.headlineSmall)
@@ -449,6 +543,106 @@ private fun CourseDetailSheet(course: CourseItem, onDismiss: () -> Unit) {
                     Text(v, style = MaterialTheme.typography.bodyMedium)
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onEdit) { Text("编辑") }
+                TextButton(onClick = onDelete) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+                TextButton(onClick = onDismiss) { Text("关闭") }
+            }
         }
     }
+}
+
+/** 课程编辑表单：新增与修改共用，字段对应 CourseItem。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CourseEditorSheet(
+    initial: CourseItem?,
+    onSave: (CourseItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var day by remember { mutableStateOf((initial?.day ?: 1).coerceIn(1, 7).toString()) }
+    var weekStart by remember { mutableStateOf((initial?.weekStart ?: 1).toString()) }
+    var weekEnd by remember { mutableStateOf((initial?.weekEnd ?: 18).toString()) }
+    var sectionStart by remember { mutableStateOf((initial?.sectionStart ?: 1).coerceIn(1, 12).toString()) }
+    var sectionEnd by remember { mutableStateOf((initial?.sectionEnd ?: 2).coerceIn(1, 12).toString()) }
+    var teacher by remember { mutableStateOf(initial?.teacher.orEmpty()) }
+    var room by remember { mutableStateOf(initial?.room.orEmpty()) }
+    var weeksText by remember { mutableStateOf(initial?.weeksText.orEmpty()) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                if (initial == null) "添加课程" else "编辑课程",
+                style = MaterialTheme.typography.headlineSmall
+            )
+            CourseField("课程名称", name) { name = it }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { CourseField("星期(1-7)", day) { day = it } }
+                Box(Modifier.weight(1f)) { CourseField("起始节", sectionStart) { sectionStart = it } }
+                Box(Modifier.weight(1f)) { CourseField("结束节", sectionEnd) { sectionEnd = it } }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { CourseField("起始周", weekStart) { weekStart = it } }
+                Box(Modifier.weight(1f)) { CourseField("结束周", weekEnd) { weekEnd = it } }
+            }
+            CourseField("教师", teacher) { teacher = it }
+            CourseField("地点", room) { room = it }
+            CourseField("时间说明", weeksText) { weeksText = it }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) { Text("取消") }
+                TextButton(onClick = {
+                    val ws = weekStart.toIntOrNull()?.coerceIn(1, 30) ?: 1
+                    val we = weekEnd.toIntOrNull()?.coerceIn(ws, 30) ?: ws
+                    val ss = sectionStart.toIntOrNull()?.coerceIn(1, 12) ?: 1
+                    val se = sectionEnd.toIntOrNull()?.coerceIn(ss, 12) ?: ss
+                    onSave(
+                        CourseItem(
+                            id = initial?.id.orEmpty(),
+                            name = name.ifBlank { "未命名课程" },
+                            slot = ss,
+                            day = day.toIntOrNull()?.coerceIn(1, 7) ?: 1,
+                            weeksText = weeksText,
+                            weekStart = ws,
+                            weekEnd = we,
+                            sectionStart = ss,
+                            sectionEnd = se,
+                            teacher = teacher,
+                            room = room,
+                            code = initial?.code.orEmpty(),
+                            extra = initial?.extra.orEmpty()
+                        )
+                    )
+                }) { Text("保存") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CourseField(label: String, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
 }

@@ -13,6 +13,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import com.lindajw.app.data.AppSettings
+import com.lindajw.app.data.CalendarHelper
+import com.lindajw.app.data.LocalCourseStore
 import com.lindajw.app.data.ParseScripts
 import com.lindajw.app.data.WebLoader
 import com.lindajw.app.model.CourseItem
@@ -78,6 +80,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var timetableExporting by mutableStateOf(false)
         private set
     var sessionExpired by mutableStateOf(false)
+        private set
+
+    /** 本地课程编辑：覆盖解析课程、隐藏课程或新增课程。 */
+    private var localEdits: Map<String, LocalCourseStore.Edit> = LocalCourseStore.load(app)
+
+    /** 展示层最终课程：解析结果叠加本地编辑与考试安排。 */
+    var effectiveCourses by mutableStateOf<List<CourseItem>>(emptyList())
         private set
 
     /** 登录后待执行的动作，由 AppRoot 取出。 */
@@ -161,7 +170,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ttTerm = data.selectedTerm
                         ttCampus = data.selectedCampus
                         prefs().edit().putString("tt_cache", json).apply()
-                        TodayWidgetProvider.refresh(getApplication<Application>())
+                        refreshEffectiveCourses()
                         ttLoading = false
                     }
                     .onFailure {
@@ -249,6 +258,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 timetable = data
                 ttTerm = data.selectedTerm
                 ttCampus = data.selectedCampus
+                refreshEffectiveCourses()
                 return
             }
         }
@@ -260,7 +270,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val coursesArr = root.optJSONArray("courses") ?: JSONArray()
         val courses = (0 until coursesArr.length()).map {
             val o = coursesArr.getJSONObject(it)
-            CourseItem(
+            val item = CourseItem(
                 name = o.optString("name"),
                 slot = o.optInt("slot"),
                 day = o.optInt("day"),
@@ -274,6 +284,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 code = o.optString("code"),
                 extra = o.optString("extra")
             )
+            item.copy(id = o.optString("id").ifBlank { LocalCourseStore.stableId(item) })
         }
         val slotsArr = root.optJSONArray("slots") ?: JSONArray()
         val sectionsArr = root.optJSONArray("slotSections") ?: JSONArray()
@@ -304,6 +315,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         grade = null
         gradeError = null
         gradeLoginExpired = false
+        refreshEffectiveCourses()
         initExam()
         initGrade()
     }
@@ -341,6 +353,112 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         currentWeek = week.coerceIn(1, timetable?.maxWeek ?: 25)
     }
 
+    // ---------- 本地课程编辑与展示合并 ----------
+    /** 应用本地覆盖、隐藏与新增，生成展示用课程列表。 */
+    private fun rebuildEffectiveCourses() {
+        val base = timetable?.courses.orEmpty()
+        val merged = mutableListOf<CourseItem>()
+        base.forEach { course ->
+            val edit = localEdits[course.id]
+            when {
+                edit == null -> merged += course
+                edit.removed -> Unit
+                else -> merged += edit.course.copy(id = course.id)
+            }
+        }
+        localEdits.values.filter { it.added && !it.removed }.forEach { merged += it.course }
+        if (AppSettings.examsInTimetable.value) merged += examsAsCourses()
+        effectiveCourses = merged
+    }
+
+    /** 考试数据按日期与节次映射到课表；无法解析时间的条目跳过。 */
+    private fun examsAsCourses(): List<CourseItem> {
+        val data = exam ?: return emptyList()
+        val headers = data.headers
+        fun cell(row: List<String>, name: String): String {
+            val idx = headers.indexOfFirst { it.contains(name) }
+            return if (idx >= 0) row.getOrNull(idx).orEmpty() else ""
+        }
+        return data.rows.mapNotNull { row ->
+            val name = cell(row, "课程名称")
+            val timeText = cell(row, "考试时间")
+            val date = CalendarHelper.parseExamDate(timeText) ?: return@mapNotNull null
+            val sections = CalendarHelper.parseExamSections(cell(row, "考试节次"))
+            val day = date.dayOfWeek.value
+            val week = weekOf(date)
+            CourseItem(
+                id = "exam|${name}|${date}|${sections?.first ?: 0}",
+                name = "${name}（考试）",
+                slot = sections?.first ?: 0,
+                day = day,
+                weeksText = timeText,
+                weekStart = week,
+                weekEnd = week,
+                sectionStart = sections?.first ?: 0,
+                sectionEnd = sections?.second ?: sections?.first ?: 0,
+                teacher = cell(row, "授课教师"),
+                room = cell(row, "考场"),
+                code = cell(row, "课程编号"),
+                extra = "考试安排"
+            )
+        }
+    }
+
+    /** 日期相对学期锚点的教学周；无锚点时返回 0（表示不限周）。 */
+    private fun weekOf(date: java.time.LocalDate): Int =
+        if (weekAnchorEpoch > 0) {
+            ((date.toEpochDay() - weekAnchorEpoch) / 7 + 1).toInt().coerceIn(1, 30)
+        } else 0
+
+    /** 新增或编辑课程；editedId 为空表示新增，否则覆盖对应 id 的课程。 */
+    fun saveCourse(course: CourseItem, editedId: String?) {
+        if (editedId.isNullOrBlank()) {
+            val id = "local|${System.currentTimeMillis()}"
+            val saved = course.copy(id = id)
+            localEdits = localEdits + (id to LocalCourseStore.Edit(saved, added = true))
+        } else {
+            val added = localEdits[editedId]?.added ?: false
+            localEdits = localEdits + (editedId to LocalCourseStore.Edit(course.copy(id = editedId), added))
+        }
+        persistLocalEdits()
+    }
+
+    /** 删除课程：新增项直接移除，解析项标记为隐藏。 */
+    fun deleteCourse(course: CourseItem) {
+        val id = course.id
+        if (localEdits[id]?.added == true) {
+            localEdits = localEdits - id
+        } else {
+            localEdits = localEdits + (id to LocalCourseStore.Edit(course, added = false, removed = true))
+        }
+        persistLocalEdits()
+    }
+
+    /** 清除全部本地课程编辑，恢复教务原始课表。 */
+    fun resetLocalCourses() {
+        localEdits = emptyMap()
+        persistLocalEdits()
+    }
+
+    private fun persistLocalEdits() {
+        LocalCourseStore.save(getApplication(), localEdits)
+        rebuildEffectiveCourses()
+        TodayWidgetProvider.refresh(getApplication<Application>())
+    }
+
+    /** 课表或考试数据变化后同步展示层。 */
+    fun refreshEffectiveCourses() {
+        rebuildEffectiveCourses()
+        TodayWidgetProvider.refresh(getApplication<Application>())
+    }
+
+    /** 切换考试叠加开关。 */
+    fun setExamsInTimetable(enabled: Boolean) {
+        AppSettings.setExamsInTimetable(enabled)
+        if (enabled && exam == null) initExam()
+        refreshEffectiveCourses()
+    }
+
     private fun prefs() = getApplication<Application>()
         .getSharedPreferences("jw_prefs", Context.MODE_PRIVATE)
 
@@ -357,7 +475,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     ok = true
                 }
             }
-        if (ok) examFromCache = true
+        if (ok) {
+            examFromCache = true
+            refreshEffectiveCourses()
+        }
         return ok
     }
 
@@ -461,6 +582,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             if (data.selectedTerm.isNotBlank()) examTerm = data.selectedTerm
                             prefs().edit().putString("exam_cache", json).apply()
                             examError = null
+                            refreshEffectiveCourses()
                         }
                     }
                 }

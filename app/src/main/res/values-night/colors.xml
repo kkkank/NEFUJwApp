@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 深色主题下的小组件配色，与应用内 Material 3 深色方案一致 -->
+    <!-- 深色主题下的小组件默认回退配色 -->
     <color name="widget_card_bg">#FF1D201D</color>
     <color name="widget_row_bg">#FF232623</color>
     <color name="widget_now_bg">#FF005234</color>

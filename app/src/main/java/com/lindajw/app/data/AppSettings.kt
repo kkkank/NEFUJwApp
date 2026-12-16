@@ -40,6 +40,7 @@ object AppSettings {
     private const val KEY_ACCOUNTS = "saved_accounts_encrypted"
     private const val KEY_LAST_ACCOUNT = "last_account"
     private const val KEY_DISCLAIMER_AGREED = "disclaimer_agreed"
+    private const val KEY_EXAMS_IN_TIMETABLE = "exams_in_timetable"
 
     // 旧版明文键，仅用于迁移后删除
     private const val LEGACY_ACCOUNT = "saved_account"
@@ -58,6 +59,8 @@ object AppSettings {
     val lastAccount = mutableStateOf("")
     /** 是否已同意首次启动免责声明。 */
     val disclaimerAgreed = mutableStateOf(false)
+    /** 是否在课表中叠加显示考试安排。 */
+    val examsInTimetable = mutableStateOf(false)
 
     val savedAccount = mutableStateOf("")
     val savedPassword = mutableStateOf("")
@@ -69,6 +72,7 @@ object AppSettings {
         autoLogin.value = prefs.getBoolean(KEY_AUTO_LOGIN, true)
         themeKey.value = prefs.getString(KEY_THEME, ThemeKeys.FOREST) ?: ThemeKeys.FOREST
         disclaimerAgreed.value = prefs.getBoolean(KEY_DISCLAIMER_AGREED, false)
+        examsInTimetable.value = prefs.getBoolean(KEY_EXAMS_IN_TIMETABLE, false)
 
         val encrypted = prefs.getString(KEY_ACCOUNTS, "").orEmpty()
         val loaded = mutableListOf<SavedAccount>()
@@ -120,6 +124,19 @@ object AppSettings {
     fun setThemeKey(key: String) {
         prefs.edit().putString(KEY_THEME, key).apply()
         themeKey.value = key
+    }
+
+    /** 小组件更新时应用设置可能尚未初始化，直接读取已保存主题。 */
+    fun currentThemeKey(context: Context): String {
+        if (::prefs.isInitialized) return themeKey.value
+        return context.applicationContext
+            .getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_THEME, ThemeKeys.FOREST) ?: ThemeKeys.FOREST
+    }
+
+    fun setExamsInTimetable(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_EXAMS_IN_TIMETABLE, enabled).apply()
+        examsInTimetable.value = enabled
     }
 
     /** 同意免责声明后调用，永久记录。 */

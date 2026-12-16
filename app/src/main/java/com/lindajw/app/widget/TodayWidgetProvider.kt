@@ -6,11 +6,14 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
 import com.lindajw.app.MainActivity
 import com.lindajw.app.R
+import com.lindajw.app.ui.theme.WidgetColors
+import com.lindajw.app.ui.theme.widgetColors
 
 class TodayWidgetProvider : AppWidgetProvider() {
 
@@ -40,18 +43,24 @@ class TodayWidgetProvider : AppWidgetProvider() {
             Intent.ACTION_DATE_CHANGED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_CONFIGURATION_CHANGED,
             Intent.ACTION_MY_PACKAGE_REPLACED -> refresh(context)
         }
     }
 
     companion object {
-        /** 声明的最小尺寸，启动器未上报 options 时按此估算。 */
-        private const val DEFAULT_WIDTH_DP = 250
-        private const val DEFAULT_HEIGHT_DP = 180
+        /** 声明的默认尺寸，启动器未上报 options 时按此估算。 */
+        private const val DEFAULT_WIDTH_DP = 180
+        private const val DEFAULT_HEIGHT_DP = 110
 
-        /** 高度阈值：单行约 58dp，含标题与内边距后 1/2/3 行分别约需 110/170/240dp。 */
-        private const val ROWS_3_MIN_HEIGHT = 240
-        private const val ROWS_2_MIN_HEIGHT = 170
+        /** 标题与内边距的固定开销，估算可容纳行数时先扣除。 */
+        private const val CHROME_HEIGHT_DP = 46
+
+        /** 单行占高，按课程行实际渲染高度估算。 */
+        private const val ROW_HEIGHT_DP = 48
+
+        /** 最多显示的行数。 */
+        private const val MAX_ROWS = 6
 
         /** 宽度低于此值时不再单独占一列显示时间，改为并入地点行。 */
         private const val COMPACT_WIDTH_DP = 220
@@ -83,28 +92,39 @@ class TodayWidgetProvider : AppWidgetProvider() {
 
         private fun metrics(options: Bundle?): Metrics {
             fun opt(key: String): Int = options?.getInt(key, 0) ?: 0
-            val height = maxOf(
-                opt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT),
-                opt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
-            ).takeIf { it > 0 } ?: DEFAULT_HEIGHT_DP
-            val width = maxOf(
-                opt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH),
-                opt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
-            ).takeIf { it > 0 } ?: DEFAULT_WIDTH_DP
+            // MIN 是可收缩下限，常远小于当前占位；MAX 在竖屏下更接近实际高度。
+            // 优先取 MAX，避免下限低估导致只渲染一行。
+            val maxH = opt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+            val minH = opt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+            val maxW = opt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)
+            val minW = opt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+            val height = maxH.takeIf { it > 0 }
+                ?: minH.takeIf { it > 0 }
+                ?: DEFAULT_HEIGHT_DP
+            val width = maxW.takeIf { it > 0 }
+                ?: minW.takeIf { it > 0 }
+                ?: DEFAULT_WIDTH_DP
 
+            val usable = (height - CHROME_HEIGHT_DP).coerceAtLeast(0)
+            val rows = (usable / ROW_HEIGHT_DP).coerceIn(1, MAX_ROWS)
             return Metrics(
-                rows = when {
-                    height >= ROWS_3_MIN_HEIGHT -> 3
-                    height >= ROWS_2_MIN_HEIGHT -> 2
-                    else -> 1
-                },
+                rows = rows,
                 compact = width < COMPACT_WIDTH_DP,
                 showDetail = height >= DETAIL_MIN_HEIGHT_DP
             )
         }
 
         private fun buildViews(context: Context, s: WidgetSchedule, m: Metrics): RemoteViews {
+            val colors = widgetColors(context)
             val views = RemoteViews(context.packageName, R.layout.widget_today)
+            views.setColorStateList(
+                R.id.widget_root,
+                "setBackgroundTintList",
+                ColorStateList.valueOf(colors.cardBackground)
+            )
+            views.setTextColor(R.id.widget_header, colors.text)
+            views.setTextColor(R.id.widget_empty, colors.textSecondary)
+            views.setTextColor(R.id.widget_more, colors.accent)
             views.setTextViewText(R.id.widget_header, s.header.ifBlank { "临近课程" })
             views.setOnClickPendingIntent(R.id.widget_root, openApp(context))
 
@@ -121,7 +141,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
             views.removeAllViews(R.id.widget_courses)
             val shown = s.courses.take(m.rows.coerceAtLeast(1))
             shown.forEach { course ->
-                views.addView(R.id.widget_courses, buildRow(context, course, m))
+                views.addView(R.id.widget_courses, buildRow(context, course, m, colors))
             }
 
             val hidden = s.hiddenCount + (s.courses.size - shown.size)
@@ -134,10 +154,37 @@ class TodayWidgetProvider : AppWidgetProvider() {
             return views
         }
 
-        private fun buildRow(context: Context, course: WidgetCourse, m: Metrics): RemoteViews {
+        private fun buildRow(
+            context: Context,
+            course: WidgetCourse,
+            m: Metrics,
+            colors: WidgetColors
+        ): RemoteViews {
             val row = RemoteViews(context.packageName, R.layout.widget_course_row)
             val startTime = course.time.substringBefore('\n')
             val place = listOf(course.whenLabel, course.room).filter { it.isNotBlank() }
+            val rowText = if (course.ongoing) colors.onNow else colors.text
+            val secondaryText = if (course.ongoing) colors.onNow else colors.textSecondary
+            val rowAccent = if (course.ongoing) colors.onNow else colors.accent
+            val background = if (course.ongoing) R.drawable.widget_row_now_bg else R.drawable.widget_row_bg
+            val backgroundColor = if (course.ongoing) colors.nowBackground else colors.rowBackground
+
+            row.setInt(R.id.widget_course_row, "setBackgroundResource", background)
+            row.setColorStateList(
+                R.id.widget_course_row,
+                "setBackgroundTintList",
+                ColorStateList.valueOf(backgroundColor)
+            )
+            row.setTextColor(R.id.widget_course_time, rowAccent)
+            row.setTextColor(R.id.widget_course_name, rowText)
+            row.setTextColor(R.id.widget_course_room, secondaryText)
+            row.setTextColor(R.id.widget_course_detail, secondaryText)
+            row.setTextColor(R.id.widget_course_flag, rowAccent)
+            row.setColorStateList(
+                R.id.widget_course_flag,
+                "setBackgroundTintList",
+                ColorStateList.valueOf(rowAccent)
+            )
 
             if (m.compact) {
                 // 窄尺寸下时间列挤占课程名空间，改为把开始时间并入地点行
@@ -160,14 +207,6 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 R.id.widget_course_flag,
                 if (course.flag.isBlank()) View.GONE else View.VISIBLE
             )
-            if (course.ongoing) {
-                // 换用带圆角的背景资源，避免纯色背景覆盖后变成直角
-                row.setInt(
-                    R.id.widget_course_row,
-                    "setBackgroundResource",
-                    R.drawable.widget_row_now_bg
-                )
-            }
             return row
         }
 

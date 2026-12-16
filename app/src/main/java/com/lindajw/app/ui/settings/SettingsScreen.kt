@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -32,14 +33,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.lindajw.app.AppViewModel
 import com.lindajw.app.data.AppSettings
 import com.lindajw.app.data.UpdateChecker
 import com.lindajw.app.ui.common.CaptionText
 import com.lindajw.app.ui.theme.AppPalettes
+import com.lindajw.app.widget.TodayWidgetProvider
 
 /** 分组标题：标题样式加主题色。 */
 @Composable
@@ -53,9 +60,14 @@ private fun SectionTitle(text: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     BackHandler(enabled = true) { onBack() }
     val context = LocalContext.current
+    var pendingReset by remember { mutableStateOf(false) }
+    fun selectTheme(key: String) {
+        AppSettings.setThemeKey(key)
+        TodayWidgetProvider.refresh(context)
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -132,6 +144,33 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
+            SectionTitle("课表显示")
+            Card(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("考试加入课表", style = MaterialTheme.typography.bodyLarge)
+                            CaptionText("开启后考试安排会按时间与节次叠加到课表，关闭即隐藏")
+                        }
+                        Switch(
+                            checked = AppSettings.examsInTimetable.value,
+                            onCheckedChange = { vm.setExamsInTimetable(it) }
+                        )
+                    }
+                    HorizontalDivider()
+                    TextButton(onClick = { pendingReset = true }) {
+                        Text("恢复教务原始课表")
+                    }
+                    CaptionText("清除本地新增与编辑的课程，重新显示教务系统解析结果")
+                }
+            }
+
             SectionTitle("主题色")
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(8.dp)) {
@@ -140,11 +179,11 @@ fun SettingsScreen(onBack: () -> Unit) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clickable { AppSettings.setThemeKey(palette.key) }
+                                .clickable { selectTheme(palette.key) }
                                 .padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(selected = selected, onClick = { AppSettings.setThemeKey(palette.key) })
+                            RadioButton(selected = selected, onClick = { selectTheme(palette.key) })
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(palette.name, style = MaterialTheme.typography.bodyLarge)
@@ -190,5 +229,21 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+    if (pendingReset) {
+        AlertDialog(
+            onDismissRequest = { pendingReset = false },
+            title = { Text("恢复原始课表") },
+            text = { Text("确定清除本机新增与编辑的课程吗？此操作只影响本机课表，不会修改教务系统数据。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.resetLocalCourses()
+                    pendingReset = false
+                }) { Text("恢复") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingReset = false }) { Text("取消") }
+            }
+        )
     }
 }

@@ -3,8 +3,9 @@ package com.lindajw.app.model
 /** 下拉选项（学期 / 校区 / 类别 / 周次）。 */
 data class TermOption(val value: String, val label: String)
 
-/** 单条课程记录。 */
+/** 单条课程记录。id 为展示层稳定标识，本地编辑用它定位对应课程。 */
 data class CourseItem(
+    val id: String = "",
     val name: String,
     val slot: Int,           // 大节行索引（0 起，对应页面表格行）
     val day: Int,            // 1=星期一 … 7=星期日

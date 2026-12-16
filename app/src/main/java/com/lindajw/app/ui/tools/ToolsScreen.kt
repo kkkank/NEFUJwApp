@@ -75,7 +75,7 @@ fun ToolsScreen(vm: AppViewModel, onLoginRequired: () -> Unit = {}) {
     var current by remember { mutableStateOf<Tool?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
     when {
-        settingsOpen -> SettingsScreen(onBack = { settingsOpen = false })
+        settingsOpen -> SettingsScreen(vm = vm, onBack = { settingsOpen = false })
         current != null -> ToolWebView(
             current!!,
             vm = vm,

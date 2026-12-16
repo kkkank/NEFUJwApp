@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.provider.CalendarContract
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.TimeZone
 
@@ -134,6 +135,15 @@ object CalendarHelper {
      * 可带星期、节次或 "08:00-10:00"。无时刻时按节次推断（1-2 节 08:00 起，每节 45 分钟 + 10 分钟间隔，至少 90 分钟）。
      * 无法识别返回 null。
      */
+    /** 从考试时间文本提取日期，用于把考试映射到课表的星期与教学周。 */
+    fun parseExamDate(text: String): LocalDate? {
+        val startMs = parseExamTime(text)?.first ?: return null
+        return java.time.Instant.ofEpochMilli(startMs).atZone(ZoneId.systemDefault()).toLocalDate()
+    }
+
+    /** 从考试节次文本提取起止小节，用于把考试映射到课表的节次行。 */
+    fun parseExamSections(text: String): Pair<Int, Int>? = parseSectionRange(text)
+
     fun parseExamTime(text: String): Pair<Long, Long>? {
         val date = parseDate(text) ?: return null
         val times = parseClockRange(text)

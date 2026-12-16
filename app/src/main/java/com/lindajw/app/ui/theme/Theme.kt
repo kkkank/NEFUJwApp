@@ -1,5 +1,7 @@
 package com.lindajw.app.ui.theme
 
+import android.content.Context
+import android.content.res.Configuration
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -7,6 +9,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import com.lindajw.app.data.AppSettings
 import com.lindajw.app.data.ThemeKeys
 
@@ -98,6 +101,34 @@ object AppPalettes {
     )
 
     fun get(key: String): AppPalette = items.firstOrNull { it.key == key } ?: items.first()
+}
+
+/** 小组件按当前主题与系统明暗模式取色。 */
+data class WidgetColors(
+    val cardBackground: Int,
+    val rowBackground: Int,
+    val nowBackground: Int,
+    val text: Int,
+    val textSecondary: Int,
+    val accent: Int,
+    val onNow: Int
+)
+
+fun widgetColors(context: Context): WidgetColors {
+    val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+        Configuration.UI_MODE_NIGHT_YES
+    val scheme = AppPalettes.get(AppSettings.currentThemeKey(context)).let {
+        if (dark) it.dark else it.light
+    }
+    return WidgetColors(
+        cardBackground = scheme.surfaceContainerLowest.toArgb(),
+        rowBackground = scheme.surfaceContainerLow.toArgb(),
+        nowBackground = scheme.primaryContainer.toArgb(),
+        text = scheme.onSurface.toArgb(),
+        textSecondary = scheme.onSurfaceVariant.toArgb(),
+        accent = scheme.primary.toArgb(),
+        onNow = scheme.onPrimaryContainer.toArgb()
+    )
 }
 
 @Composable
