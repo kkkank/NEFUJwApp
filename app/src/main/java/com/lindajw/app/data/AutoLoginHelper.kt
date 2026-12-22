@@ -52,7 +52,7 @@ object AutoLoginHelper {
 
     /**
      * @param onSuccess 登录成功（已确认进入教务主页），可在此刷新数据
-     * @param onFailure 失败原因，调用方仅提示，不切换页面
+     * @param onFailure 失败原因回调，由调用方决定提示方式
      */
     @SuppressLint("SetJavaScriptEnabled")
     fun login(

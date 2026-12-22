@@ -60,7 +60,7 @@ private fun SectionTitle(text: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
+fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onLoginRequest: () -> Unit = {}) {
     BackHandler(enabled = true) { onBack() }
     val context = LocalContext.current
     var pendingReset by remember { mutableStateOf(false) }
@@ -141,6 +141,9 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     ) {
                         Text("清除全部账号密码")
                     }
+                    TextButton(onClick = onLoginRequest, modifier = Modifier.fillMaxWidth()) {
+                        Text("重新登录")
+                    }
                 }
             }
 
@@ -201,6 +204,28 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                                     .background(palette.dark.primary, CircleShape)
                             )
                         }
+                    }
+                }
+            }
+
+            SectionTitle("开发者选项")
+            Card(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("开发者模式", style = MaterialTheme.typography.bodyLarge)
+                            CaptionText("开启后功能页显示源码/DOM 查看与导出入口，仅供调试")
+                        }
+                        Switch(
+                            checked = AppSettings.developerMode.value,
+                            onCheckedChange = { AppSettings.setDeveloperMode(it) }
+                        )
                     }
                 }
             }

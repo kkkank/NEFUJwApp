@@ -405,4 +405,255 @@ object ParseScripts {
 })()
 """.trimIndent()
 
+    /**
+     * 课程成绩查询（cjcx_frm）：设置六个筛选条件并触发页面自身查询，
+     * 通过 XHR 钩子直接捕获 cjcx_list 响应 JSON（含统计字段和完整行数据）。
+     */
+    fun courseScoreTriggerJs(f: com.lindajw.app.model.CourseScoreFilters): String = """
+(function(){
+  window.__csDone=false;
+  window.__csData=null;
+  function hookXhr(){
+    var oo=XMLHttpRequest.prototype.open, os=XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open=function(m,u){ this.__csUrl=String(u||''); return oo.apply(this,arguments); };
+    XMLHttpRequest.prototype.send=function(){
+      var x=this;
+      x.addEventListener('load',function(){
+        if(x.__csUrl.indexOf('cjcx_list')>=0){
+          try{ window.__csData=JSON.parse(x.responseText); }catch(e){ window.__csData=null; }
+          window.__csDone=true;
+        }
+      });
+      return os.apply(this,arguments);
+    };
+  }
+  function submit(){
+    hookXhr();
+    try{
+      if(window.layui&&window.layui.form){
+        window.layui.form.val('search',{
+          zytype:'__ZYTYPE__', kksj:'__KKSJ__', kcxz:'__KCXZ__',
+          kcsx:'__KCSX__', xsfs:'__XSFS__', kcmc:'__KCMC__'
+        });
+        window.layui.form.render('select','search');
+      }else{
+        function setSel(s,v){ var e=document.querySelector(s); if(e) e.value=v; }
+        setSel('#zytype','__ZYTYPE__'); setSel('#kksj','__KKSJ__');
+        setSel('#kcxz','__KCXZ__'); setSel('#kcsx','__KCSX__'); setSel('#xsfs','__XSFS__');
+        var kc=document.querySelector('#kcmc'); if(kc) kc.value='__KCMC__';
+      }
+      var btn=document.querySelector('button[lay-filter="formSearch"]');
+      if(btn) btn.click(); else window.__csDone=true;
+    }catch(e){ window.__csDone=true; }
+  }
+  var tries=0;
+  function wait(){
+    var c=window.layui&&window.layui.table&&window.layui.table.cache;
+    var ready=false;
+    if(c){ for(var id in c){ var a=c[id]; if(a&&a.length&&a[0]&&('kc_mc' in a[0])){ ready=true; break; } } }
+    if((ready&&window.layui&&window.layui.form)||tries++>15){ submit(); return; }
+    setTimeout(wait,100);
+  }
+  wait();
+  return 'ok';
+})()
+""".trimIndent()
+        .replace("__ZYTYPE__", f.zytype.replace("\\", "\\\\").replace("'", "\\'"))
+        .replace("__KKSJ__", f.kksj.replace("\\", "\\\\").replace("'", "\\'"))
+        .replace("__KCXZ__", f.kcxz.replace("\\", "\\\\").replace("'", "\\'"))
+        .replace("__KCSX__", f.kcsx.replace("\\", "\\\\").replace("'", "\\'"))
+        .replace("__XSFS__", f.xsfs.replace("\\", "\\\\").replace("'", "\\'"))
+        .replace("__KCMC__", f.kcmc.replace("\\", "\\\\").replace("'", "\\'"))
+
+    /** 课程成绩就绪探针：等待 cjcx_list 响应捕获完成。 */
+    val COURSE_SCORE_READY_JS = """
+(function(){ return window.__csDone===true ? 'true' : 'false'; })()
+""".trimIndent()
+
+    /** 与就绪探针一致：课程成绩筛选查询使用同一探针。 */
+    val COURSE_SCORE_FILTER_READY_JS = COURSE_SCORE_READY_JS
+
+    /**
+     * 课程成绩数据提取：优先取捕获的 cjcx_list 响应 JSON，回退 layui 缓存；
+     * 包含六个下拉选项、15 列、四项统计（含专业排名）和每行详情标识。
+     */
+    val COURSE_SCORE_LIST_JS = """
+(function(){
+  function clean(s){ return (s==null?'':String(s)).replace(/\s+/g,' ').trim(); }
+  function opts(sel){
+    var el=document.querySelector(sel); if(!el||!el.options) return [];
+    var out=[];
+    for(var i=0;i<el.options.length;i++) out.push({v:el.options[i].value,t:clean(el.options[i].textContent)});
+    return out;
+  }
+  var out={zytypes:[],terms:[],kcxzs:[],kcsxs:[],xsfs:[],headers:[],rows:[],refs:[],stats:{},isLogin:false,error:''};
+  out.zytypes=opts('#zytype'); out.terms=opts('#kksj'); out.kcxzs=opts('#kcxz');
+  out.kcsxs=opts('#kcsx'); out.xsfs=opts('#xsfs');
+  out.isLogin=!!(document.getElementById('userAccount')&&document.getElementById('userPassword'))||
+              (document.title||'').indexOf('登录')>=0;
+
+  function statVal(sel){
+    var el=document.querySelector(sel); if(!el) return {v:'',r:''};
+    var pm=el.querySelector('.pm'); if(pm) pm.parentNode.removeChild(pm);
+    var r=pm?clean(pm.textContent).replace(/[（）()]/g,''):'';
+    return {v:clean(el.textContent),r:r};
+  }
+  var p=statVal('#pjxfjd'), j=statVal('#jqpjf'), b=statVal('#bxjqpjf'), s=statVal('#sspjf');
+  var d=window.__csData;
+  var st=(d&&typeof d==='object')?d:{};
+  function pick(a,b){ return a!=null&&a!==''?clean(a):b; }
+  out.stats={
+    pjxfjd:pick(st.pjxfjd,p.v), jqpjf:pick(st.jqpjf,j.v), jqpjfpm:pick(st.jqpjfpm,j.r),
+    bxjqpjf:pick(st.bxjqpjf,b.v), bxjqpjfpm:pick(st.bxjqpjfpm,b.r), sspjf:pick(st.sspjf,s.v)
+  };
+
+  var keys=['xnxqid','kch','kc_mc','ksdw','zcjstr','cjbs','xf','zxs','jd','bcxq','ksfs','ksxz','kcsx','kcxzmc','txklb'];
+  out.headers=['开课学期','课程编号','课程名称','开课单位','成绩','成绩标识','学分','总学时','绩点','补重学期','考核方式','考试性质','课程属性','课程性质','通选课类别'];
+
+  var arr=(d&&Array.isArray(d.data)&&d.data.length)?d.data:null;
+  if(!arr){
+    try{
+      var c=window.layui&&window.layui.table&&window.layui.table.cache;
+      if(c){ for(var id in c){
+        var a=c[id];
+        if(a&&a.length&&typeof a[0]==='object'&&('kc_mc' in a[0])){ arr=a; break; }
+      } }
+    }catch(e){}
+  }
+  if(!arr||!arr.length){
+    out.error=(st.code!=null&&st.code!=0&&st.msg)?clean(st.msg):'暂无成绩记录';
+    return out;
+  }
+  for(var i=0;i<arr.length;i++){
+    var row=arr[i]; if(!row) continue;
+    var cells=[];
+    for(var k=0;k<keys.length;k++) cells.push(clean(row[keys[k]]));
+    out.rows.push(cells);
+    out.refs.push({
+      xs0101id:String(row.xs0101id||''), jx0404id:String(row.jx0404id||''),
+      cj0708id:String(row.cj0708id||''), zcj:String(row.zcj||'')
+    });
+  }
+  return out;
+})()
+""".trimIndent()
+
+    /**
+     * 培养方案（pyfa_query）：设置筛选条件并触发页面自身查询，捕获其真实请求参数，
+     * 再把分页参数改为 limit=1000 请求全量数据，避免只拿到当前页或参数封装不一致。
+     */
+    fun trainingPlanInitJs(f: com.lindajw.app.model.TrainingPlanFilters): String = """
+(function(){
+  window.__pfDone=false;
+  window.__pfData=null;
+  function fetchFull(url,fallback){
+    var full=url;
+    if(full.indexOf('page=')>=0) full=full.replace(/page=\d+/,'page=1');
+    else full+=(full.indexOf('?')>=0?'&':'?')+'page=1';
+    if(full.indexOf('limit=')>=0) full=full.replace(/limit=\d+/,'limit=1000');
+    else full+=(full.indexOf('?')>=0?'&':'?')+'limit=1000';
+    try{
+      var x=new XMLHttpRequest();
+      x.open('GET',full,true);
+      x.onreadystatechange=function(){
+        if(x.readyState!==4) return;
+        try{ window.__pfData=JSON.parse(x.responseText); }catch(e){ window.__pfData=fallback; }
+        window.__pfDone=true;
+      };
+      x.onerror=function(){ window.__pfData=fallback; window.__pfDone=true; };
+      x.send();
+    }catch(e){ window.__pfData=fallback; window.__pfDone=true; }
+  }
+  function hookXhr(){
+    var oo=XMLHttpRequest.prototype.open, os=XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open=function(m,u){ this.__pfUrl=String(u||''); return oo.apply(this,arguments); };
+    XMLHttpRequest.prototype.send=function(){
+      var x=this;
+      x.addEventListener('load',function(){
+        if(x.__pfUrl.indexOf('pyfa_query')>=0){
+          var d=null;
+          try{ d=JSON.parse(x.responseText); }catch(e){}
+          if(x.__pfUrl.indexOf('limit=1000')>=0){ window.__pfData=d; window.__pfDone=true; }
+          else fetchFull(x.__pfUrl,d);
+        }
+      });
+      return os.apply(this,arguments);
+    };
+  }
+  function submit(){
+    hookXhr();
+    try{
+      if(window.layui&&window.layui.form){
+        window.layui.form.val('search',{kkxq:'__KKXQ__',kcxx:'__KCXX__'});
+        window.layui.form.render('select','search');
+      }else{
+        var sel=document.querySelector('#kkxq'); if(sel) sel.value='__KKXQ__';
+        var inp=document.querySelector('#kcxx'); if(inp) inp.value='__KCXX__';
+      }
+      var btn=document.querySelector('button[lay-filter="formDemo"]');
+      if(btn) btn.click(); else window.__pfDone=true;
+    }catch(e){ window.__pfDone=true; }
+  }
+  var tries=0;
+  function wait(){
+    var c=window.layui&&window.layui.table&&window.layui.table.cache;
+    if((c&&c['dataTable']&&window.layui&&window.layui.form)||tries++>15){ submit(); return; }
+    setTimeout(wait,100);
+  }
+  wait();
+  return 'ok';
+})()
+""".trimIndent()
+        .replace("__KKXQ__", f.kkxq.replace("\\", "\\\\").replace("'", "\\'"))
+        .replace("__KCXX__", f.kcxx.replace("\\", "\\\\").replace("'", "\\'"))
+
+    /** 培养方案就绪探针：等待捕获响应完成。 */
+    val TRAINING_PLAN_READY_JS = """
+(function(){ return window.__pfDone===true ? 'true' : 'false'; })()
+""".trimIndent()
+
+    /** 培养方案数据提取：优先取捕获的全量响应，失败回退 layui 当前页缓存。 */
+    val TRAINING_PLAN_COLLECT_JS = """
+(function(){
+  function clean(s){ return (s==null?'':String(s)).replace(/\s+/g,' ').trim(); }
+  var out={terms:[],headers:[],rows:[],totalCredits:0,totalHours:0,error:'',isLogin:false};
+  var sel=document.querySelector('#kkxq');
+  if(sel&&sel.options){
+    for(var i=0;i<sel.options.length;i++){
+      var v=clean(sel.options[i].value), t=clean(sel.options[i].textContent);
+      if(v&&t) out.terms.push({v:v,t:t});
+    }
+  }
+  out.isLogin=!!(document.getElementById('userAccount')&&document.getElementById('userPassword'))||
+              (document.title||'').indexOf('登录')>=0;
+  var arr=null;
+  var d=window.__pfData;
+  if(d&&d.data&&d.data.length) arr=d.data;
+  else if(d&&Array.isArray(d)&&d.length) arr=d;
+  if(!arr){
+    try{
+      var c=window.layui&&window.layui.table&&window.layui.table.cache;
+      if(c&&c['dataTable']&&c['dataTable'].length) arr=c['dataTable'];
+    }catch(e){}
+  }
+  if(!arr||!arr.length){
+    out.error=(d&&d.msg)?clean(d.msg):'暂无培养方案课程';
+    return out;
+  }
+  out.headers=['开课学期','课程编号','课程名称','开课单位','学分','总学时','考核方式','课程性质','课程属性','考试'];
+  var keys=['kkxq','kch','kc_mc','yx_mc','xf','zxs','khlb_mc','kcxz_mc','kclb_mc','sfks'];
+  for(var i=0;i<arr.length;i++){
+    var r=arr[i]; if(!r) continue;
+    var cells=[];
+    for(var k=0;k<keys.length;k++) cells.push(clean(r[keys[k]]));
+    out.rows.push(cells);
+    var xf=parseFloat(r.xf), zxs=parseInt(r.zxs,10);
+    if(!isNaN(xf)) out.totalCredits+=xf;
+    if(!isNaN(zxs)) out.totalHours+=zxs;
+  }
+  out.totalCredits=Math.round(out.totalCredits*10)/10;
+  return out;
+})()
+""".trimIndent()
+
 }

@@ -26,6 +26,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +52,11 @@ import org.json.JSONObject
 /** 登录页：账号密码由隐藏 WebView 填入教务登录表单并提交。 */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun LoginScreen(onLoginSuccess: () -> Unit, autoAccount: SavedAccount? = null) {
+fun LoginScreen(
+    onLoginSuccess: () -> Unit,
+    onBack: () -> Unit = {},
+    autoAccount: SavedAccount? = null
+) {
     val context = LocalContext.current
     val username = remember {
         mutableStateOf(autoAccount?.account ?: AppSettings.savedAccount.value)
@@ -269,6 +274,9 @@ fun LoginScreen(onLoginSuccess: () -> Unit, autoAccount: SavedAccount? = null) {
                         .height(44.dp)
                 ) {
                     Text(if (submitting.value) "正在登录…" else "立即登录")
+                }
+                TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+                    Text("返回课表")
                 }
             }
         }

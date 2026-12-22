@@ -5,6 +5,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Place
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -31,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -43,10 +47,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.zIndex
 import com.lindajw.app.ui.common.CaptionText
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lindajw.app.AppViewModel
+import com.lindajw.app.data.AppSettings
+import com.lindajw.app.data.UserScriptStore
 import com.lindajw.app.data.WebLoader
 import com.lindajw.app.ui.settings.SettingsScreen
 
@@ -61,29 +68,54 @@ data class Tool(
 /** 网页版教务主页：完整桌面站点，沿用 WebView Cookie。 */
 private const val FULL_WEB_HOME_PATH = "/jsxsd/framework/xsMainV.htmlx"
 
+/** 课程成绩查询：已原生化，工具项进入原生页面而非 WebView。 */
+private const val COURSE_SCORE_PATH = "/jsxsd/kscj/cjcx_frm"
+/** 培养方案：已原生化。 */
+private const val TRAINING_PLAN_PATH = "/jsxsd/pyfa/pyfa_query"
+
 private val TOOLS = listOf(
     Tool("网页版教务系统", "在应用内访问完整教务系统", FULL_WEB_HOME_PATH, Icons.Filled.Home),
-    Tool("课程成绩查询", "按课程筛选成绩与绩点", "/jsxsd/kscj/cjcx_frm", Icons.Filled.Star),
-    Tool("培养方案", "查看专业培养方案", "/jsxsd/pyfa/pyfa_query", Icons.AutoMirrored.Filled.List),
+    Tool("课程成绩查询", "按课程筛选成绩与绩点", COURSE_SCORE_PATH, Icons.Filled.Star),
+    Tool("培养方案", "查看专业培养方案", TRAINING_PLAN_PATH, Icons.AutoMirrored.Filled.List),
     Tool("学生选课中心", "查看选课轮次并进入选课", "/jsxsd/xsxk/xklc_list", Icons.Filled.Create),
     Tool("教室使用情况", "教师教室借用查询", "/jsxsd/kbxx/jsjy_query", Icons.Filled.Place),
     Tool("应用设置", "自动登录与主题色", "", Icons.Filled.Settings)
 )
 
 @Composable
-fun ToolsScreen(vm: AppViewModel, onLoginRequired: () -> Unit = {}) {
-    var current by remember { mutableStateOf<Tool?>(null) }
+fun ToolsScreen(
+    vm: AppViewModel,
+    currentTool: Tool?,
+    onToolChange: (Tool?) -> Unit,
+    onLoginRequest: () -> Unit = {}
+) {
     var settingsOpen by remember { mutableStateOf(false) }
     when {
-        settingsOpen -> SettingsScreen(vm = vm, onBack = { settingsOpen = false })
-        current != null -> ToolWebView(
-            current!!,
+        settingsOpen -> SettingsScreen(
             vm = vm,
-            onClose = { current = null },
-            onLoginRequired = onLoginRequired
+            onBack = { settingsOpen = false },
+            onLoginRequest = onLoginRequest
+        )
+        currentTool?.path == COURSE_SCORE_PATH -> CourseScoreScreen(
+            vm = vm,
+            onClose = { onToolChange(null) }
+        )
+        currentTool?.path == TRAINING_PLAN_PATH -> TrainingPlanScreen(
+            vm = vm,
+            onClose = { onToolChange(null) }
+        )
+        currentTool != null -> ToolWebView(
+            currentTool!!,
+            vm = vm,
+            onClose = { onToolChange(null) }
         )
         else -> ToolsList(onOpen = { tool ->
-            if (tool.path.isBlank()) settingsOpen = true else current = tool
+            if (tool.path.isBlank()) {
+                settingsOpen = true
+            } else {
+                // 进入网页功能前先确认登录态，未登录则登录后重放打开动作
+                vm.requireLoginThen { onToolChange(tool) }
+            }
         })
     }
 }
@@ -296,14 +328,16 @@ private val SESSION_JSON_JS = """
 private fun ToolWebView(
     tool: Tool,
     vm: AppViewModel,
-    onClose: () -> Unit,
-    onLoginRequired: () -> Unit = {}
+    onClose: () -> Unit
 ) {
     val context = LocalContext.current
     var canGoBack by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var loginFormDetected by remember(tool.path) { mutableStateOf(false) }
     var sessionJsonHandled by remember(tool.path) { mutableStateOf(false) }
+    var showScriptManager by remember { mutableStateOf(false) }
+    var showPageSource by remember { mutableStateOf(false) }
+    val developerMode by AppSettings.developerMode
     val isKbxy = tool.path == "/jsxsd/kbxx/jsjy_query"
     val isFullWeb = tool.path == FULL_WEB_HOME_PATH
 
@@ -335,16 +369,17 @@ private fun ToolWebView(
                         view.evaluateJavascript(LOGIN_FORM_JS) { result ->
                             if (!loginFormDetected && result?.trim() == "true") {
                                 loginFormDetected = true
-                                onLoginRequired()
+                                // 会话失效时清缓存并强制校验，登录后由 pending 动作重载当前页
+                                vm.requireLoginAfterSessionLoss { view.reload() }
                             }
                         }
                     }
-                    // 会话失效时走登录流程，登录成功后由 pending 动作重载当前页；只处理一次防循环
+                    // 会话失效裸 JSON 同样走登录流程；只处理一次防循环
                     if (!sessionJsonHandled) {
                         view.evaluateJavascript(SESSION_JSON_JS) { result ->
                             if (!sessionJsonHandled && result?.trim() == "true") {
                                 sessionJsonHandled = true
-                                vm.requireLoginThen { view.reload() }
+                                vm.requireLoginAfterSessionLoss { view.reload() }
                             }
                         }
                     }
@@ -353,6 +388,7 @@ private fun ToolWebView(
                     view.evaluateJavascript(WIDTH_FIX_JS, null)
                     view.evaluateJavascript(HOME_FRAME_FIX_JS, null)
                     if (isKbxy) view.evaluateJavascript(KBXY_FIX_JS, null)
+                    injectUserScripts(view, url)
                     if (!pollActive) {
                         pollActive = true
                         fun poll() {
@@ -384,29 +420,64 @@ private fun ToolWebView(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text(tool.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            navigationIcon = {
-                IconButton(onClick = { if (canGoBack) webView.goBack() else onClose() }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            TopAppBar(
+                // 固定绘制层级，避免 WebView 首帧白底覆盖顶栏
+                modifier = Modifier.zIndex(1f),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
+                title = { Text(tool.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    IconButton(onClick = { if (canGoBack) webView.goBack() else onClose() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    if (developerMode) {
+                        IconButton(onClick = { showPageSource = true }) {
+                            Icon(Icons.Filled.Info, contentDescription = "查看页面源码")
+                        }
+                    }
+                    IconButton(onClick = { showScriptManager = true }) {
+                        Icon(Icons.Filled.Build, contentDescription = "脚本管理")
+                    }
+                    IconButton(onClick = { webView.reload() }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "刷新")
+                    }
                 }
-            },
-            actions = {
-                IconButton(onClick = { webView.reload() }) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新")
-                }
+            )
+            if (progress < 100) {
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-        )
-        if (progress < 100) {
-            LinearProgressIndicator(
-                progress = { progress / 100f },
-                modifier = Modifier.fillMaxWidth()
+            AndroidView(
+                factory = { webView },
+                modifier = Modifier.weight(1f).fillMaxWidth()
             )
         }
-        AndroidView(
-            factory = { webView },
-            modifier = Modifier.fillMaxSize()
-        )
+        if (showScriptManager) {
+            ScriptManagerSheet(onDismiss = { showScriptManager = false })
+        }
+        if (showPageSource) {
+            PageSourceSheet(
+                webView = webView,
+                title = tool.title,
+                onDismiss = { showPageSource = false }
+            )
+        }
     }
+}
+
+/** 按当前页面 URL 注入启用且命中的用户脚本；不命中或列表为空时跳过。 */
+private fun injectUserScripts(view: WebView, url: String) {
+    if (url.isBlank()) return
+    UserScriptStore.scripts.value
+        .filter { it.enabled && UserScriptStore.matches(url, it) }
+        .forEach { script ->
+            view.evaluateJavascript(UserScriptStore.injectionCode(script), null)
+        }
 }

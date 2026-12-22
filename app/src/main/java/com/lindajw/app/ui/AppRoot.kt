@@ -47,13 +47,14 @@ import com.lindajw.app.data.WebLoader
 import com.lindajw.app.ui.exam.ExamScreen
 import com.lindajw.app.ui.home.HomeScreen
 import com.lindajw.app.ui.login.LoginScreen
+import com.lindajw.app.ui.tools.Tool
 import com.lindajw.app.ui.tools.ToolsScreen
 
 @Composable
 fun AppRoot() {
     val context = LocalContext.current
-    var loggedIn by rememberSaveable { mutableStateOf(false) }
     var showManualLogin by rememberSaveable { mutableStateOf(false) }
+    var currentTool by remember { mutableStateOf<Tool?>(null) }
     var loginKey by remember { mutableIntStateOf(0) }
     var startupGate by remember { mutableIntStateOf(0) }
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -69,7 +70,6 @@ fun AppRoot() {
     /** 进入手动登录页（仅无法自动登录时）。 */
     fun showLogin() {
         showManualLogin = true
-        loggedIn = false
         loginKey++
     }
 
@@ -97,14 +97,18 @@ fun AppRoot() {
                 vm.resetForRelogin()
                 val refresh = !startup || !vm.isCachedTimetableCurrentYear()
                 if (refresh) vm.loadTimetable() else vm.initTimetable()
-                loggedIn = true
                 showManualLogin = false
                 pending?.invoke()
             },
             onFailure = { msg ->
                 vm.clearSessionExpired()
-                toast("自动登录未成功：$msg，请手动登录")
-                showLogin()
+                // 本地有缓存时保留缓存课表，教务故障不打断离线查看
+                if (vm.hasCachedTimetable()) {
+                    toast("自动登录未成功：$msg，当前显示缓存课表，可在设置中重新登录")
+                } else {
+                    toast("自动登录未成功：$msg，请手动登录")
+                    showLogin()
+                }
             }
         )
     }
@@ -116,8 +120,6 @@ fun AppRoot() {
             return@LaunchedEffect
         }
         val allowAuto = AppSettings.canAutoLogin()
-        val hasCache = vm.hasCachedTimetable()
-        if (hasCache || allowAuto) loggedIn = true
         if (!vm.isNetworkAvailable()) return@LaunchedEffect
         if (allowAuto) {
             backgroundAutoLogin(startup = true)
@@ -126,8 +128,8 @@ fun AppRoot() {
         WebLoader.checkLoggedIn(context) { ok ->
             when (ok) {
                 true -> {
-                    loggedIn = true
                     showManualLogin = false
+                    vm.markLoginVerified()
                     if (!vm.isCachedTimetableCurrentYear()) vm.loadTimetable()
                 }
                 false -> showLogin()
@@ -159,13 +161,23 @@ fun AppRoot() {
                     val pending = vm.consumePendingLoginAction()
                     vm.resetForRelogin()
                     vm.loadTimetable()
-                    loggedIn = true
                     showManualLogin = false
                     pending?.invoke()
+                },
+                onBack = {
+                    // 放弃登录时丢弃搁置的动作，避免下次登录成功后意外重放
+                    vm.consumePendingLoginAction()
+                    vm.clearSessionExpired()
+                    showManualLogin = false
                 }
             )
         }
-        else -> MainScaffold(vm)
+        else -> MainScaffold(
+            vm,
+            currentTool = currentTool,
+            onToolChange = { currentTool = it },
+            onLoginRequest = { showLogin() }
+        )
     }
 
     updateInfo?.let { info ->
@@ -199,7 +211,12 @@ fun AppRoot() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScaffold(vm: AppViewModel) {
+fun MainScaffold(
+    vm: AppViewModel,
+    currentTool: Tool?,
+    onToolChange: (Tool?) -> Unit,
+    onLoginRequest: () -> Unit
+) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
@@ -209,19 +226,22 @@ fun MainScaffold(vm: AppViewModel) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            NavigationBar {
-                val items = listOf(
-                    Triple("主页", Icons.Filled.Home, 0),
-                    Triple("考试", Icons.Filled.DateRange, 1),
-                    Triple("工具", Icons.Filled.Build, 2)
-                )
-                items.forEach { (label, icon, index) ->
-                    NavigationBarItem(
-                        selected = tab == index,
-                        onClick = { tab = index },
-                        icon = { Icon(icon, contentDescription = label) },
-                        label = { Text(label) }
+            // 进入工具网页后隐藏底部导航，让 WebView 占满全屏；返回列表后恢复
+            if (currentTool == null) {
+                NavigationBar {
+                    val items = listOf(
+                        Triple("主页", Icons.Filled.Home, 0),
+                        Triple("考试", Icons.Filled.DateRange, 1),
+                        Triple("工具", Icons.Filled.Build, 2)
                     )
+                    items.forEach { (label, icon, index) ->
+                        NavigationBarItem(
+                            selected = tab == index,
+                            onClick = { tab = index },
+                            icon = { Icon(icon, contentDescription = label) },
+                            label = { Text(label) }
+                        )
+                    }
                 }
             }
         }
@@ -230,7 +250,12 @@ fun MainScaffold(vm: AppViewModel) {
             when (tab) {
                 0 -> HomeScreen(vm)
                 1 -> ExamScreen(vm)
-                else -> ToolsScreen(vm = vm, onLoginRequired = { vm.markLoginRequired() })
+                else -> ToolsScreen(
+                    vm = vm,
+                    currentTool = currentTool,
+                    onToolChange = onToolChange,
+                    onLoginRequest = onLoginRequest
+                )
             }
         }
     }

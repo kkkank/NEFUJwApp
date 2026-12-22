@@ -58,3 +58,64 @@ data class GradeData(
     val isLogin: Boolean = false
 )
 
+/** 课程成绩查询（cjcx_frm）当前筛选条件。 */
+data class CourseScoreFilters(
+    val zytype: String = "0",   // 专业类型：0 主修 / 1 辅修 / 2 微专业
+    val kksj: String = "",      // 开课时间（学期），空为全部
+    val kcxz: String = "",      // 课程性质代码
+    val kcsx: String = "",      // 课程属性代码
+    val kcmc: String = "",      // 课程名称关键字
+    val xsfs: String = "all"    // 显示方式：all 全部 / max 最好成绩
+)
+
+/** 四项统计值，rank 为专业排名文本。 */
+data class CourseScoreStat(val value: String = "", val rank: String = "")
+
+/** 课程成绩四项汇总。 */
+data class CourseScoreStats(
+    val pjxfjd: CourseScoreStat = CourseScoreStat(),       // 平均学分绩点
+    val jqpjf: CourseScoreStat = CourseScoreStat(),        // 加权平均成绩
+    val bxjqpjf: CourseScoreStat = CourseScoreStat(),      // 必修加权平均成绩
+    val sspjf: CourseScoreStat = CourseScoreStat()         // 算术平均成绩
+)
+
+/** 成绩详情所需的服务端标识。 */
+data class CourseScoreRef(
+    val xs0101id: String = "",
+    val jx0404id: String = "",
+    val cj0708id: String = "",
+    val zcj: String = ""
+)
+
+/** 课程成绩查询页（cjcx_frm）解析结果，独立于个人成绩页。 */
+data class CourseScoreData(
+    val zytypes: List<TermOption>,
+    val terms: List<TermOption>,
+    val kcxzs: List<TermOption>,
+    val kcsxs: List<TermOption>,
+    val xsfs: List<TermOption>,
+    val headers: List<String>,
+    val rows: List<List<String>>,
+    val refs: List<CourseScoreRef>,
+    val stats: CourseScoreStats,
+    val error: String = "",
+    val isLogin: Boolean = false
+)
+
+/** 培养方案查询（pyfa_query）当前筛选条件。 */
+data class TrainingPlanFilters(
+    val kkxq: String = "",      // 开课学期，空为全部
+    val kcxx: String = ""       // 课程信息关键字
+)
+
+/** 培养方案页解析结果：10 列课程明细 + 汇总。 */
+data class TrainingPlanData(
+    val terms: List<TermOption>,
+    val headers: List<String>,
+    val rows: List<List<String>>,
+    val totalCredits: Double = 0.0,
+    val totalHours: Int = 0,
+    val error: String = "",
+    val isLogin: Boolean = false
+)
+

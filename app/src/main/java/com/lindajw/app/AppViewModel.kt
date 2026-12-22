@@ -18,6 +18,13 @@ import com.lindajw.app.data.LocalCourseStore
 import com.lindajw.app.data.ParseScripts
 import com.lindajw.app.data.WebLoader
 import com.lindajw.app.model.CourseItem
+import com.lindajw.app.model.CourseScoreData
+import com.lindajw.app.model.CourseScoreFilters
+import com.lindajw.app.model.CourseScoreRef
+import com.lindajw.app.model.CourseScoreStat
+import com.lindajw.app.model.CourseScoreStats
+import com.lindajw.app.model.TrainingPlanData
+import com.lindajw.app.model.TrainingPlanFilters
 import com.lindajw.app.model.ExamData
 import com.lindajw.app.model.GradeData
 import com.lindajw.app.model.TermOption
@@ -31,6 +38,13 @@ import java.time.LocalDate
 private var examScreenAutoRefreshDone = false
 /** 成绩页自动加载标志，进程内一次。 */
 private var gradeAutoRefreshTriggered = false
+/** 课程成绩页自动加载标志，进程内一次。 */
+private var courseScoreAutoRefreshDone = false
+/** 培养方案页自动加载标志，进程内一次。 */
+private var trainingPlanAutoRefreshDone = false
+
+/** 登录态确认结果的可复用时长，避免进入工具页时重复网络检查。 */
+private const val LOGIN_CACHE_MS = 10 * 60 * 1000L
 
 /** 表格解析结果：表头与数据行。 */
 private data class JsonTable(val headers: List<String>, val rows: List<List<String>>)
@@ -92,6 +106,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 登录后待执行的动作，由 AppRoot 取出。 */
     private var pendingLoginAction: (() -> Unit)? = null
 
+    /** 最近一次确认登录有效的时间戳，用于跳过短时间内的重复登录检查。 */
+    private var loginVerifiedAt = 0L
+
     // ---------- 考试状态 ----------
     var exam by mutableStateOf<ExamData?>(null)
         private set
@@ -134,6 +151,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var gradeLoginExpired by mutableStateOf(false)
         private set
+
+    // ---------- 课程成绩查询（cjcx_frm，独立于个人成绩） ----------
+    var courseScore by mutableStateOf<CourseScoreData?>(null)
+        private set
+    var courseScoreLoading by mutableStateOf(false)
+        private set
+    var courseScoreError by mutableStateOf<String?>(null)
+        private set
+    var courseScoreFromCache by mutableStateOf(false)
+        private set
+    var courseScoreLoginExpired by mutableStateOf(false)
+        private set
+    var courseScoreFilters by mutableStateOf(CourseScoreFilters())
+        private set
+    private var courseScoreSeq = 0
+
+    // ---------- 培养方案查询（pyfa_query） ----------
+    var trainingPlan by mutableStateOf<TrainingPlanData?>(null)
+        private set
+    var trainingPlanLoading by mutableStateOf(false)
+        private set
+    var trainingPlanError by mutableStateOf<String?>(null)
+        private set
+    var trainingPlanFromCache by mutableStateOf(false)
+        private set
+    var trainingPlanLoginExpired by mutableStateOf(false)
+        private set
+    var trainingPlanFilters by mutableStateOf(TrainingPlanFilters())
+        private set
+    private var trainingPlanSeq = 0
 
     // ---------- 课表加载 ----------
     /** 加载课表：先解析主页周次确定日期锚点，再解析课表页课程表格。 */
@@ -237,11 +284,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return if (now.monthValue >= 9) now.year else now.year - 1
     }
 
-    /** 标记需要重新登录。 */
-    fun markLoginRequired() {
-        sessionExpired = true
-    }
-
     /** 清除会话失效标志。 */
     fun clearSessionExpired() {
         sessionExpired = false
@@ -305,6 +347,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 重新登录后重置会话标志与数据。 */
     fun resetForRelogin() {
         sessionExpired = false
+        markLoginVerified()
         timetable = null
         ttError = null
         examLoadSeq++
@@ -371,9 +414,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         effectiveCourses = merged
     }
 
-    /** 考试数据按日期与节次映射到课表；无法解析时间的条目跳过。 */
+    /** 考试数据按日期与节次映射到课表；仅叠加当前课表学期，无法解析时间的条目跳过。 */
     private fun examsAsCourses(): List<CourseItem> {
         val data = exam ?: return emptyList()
+        // 考试属于考试页所选学期；与当前课表学期不一致时不参与叠加
+        if (data.selectedTerm.isNotBlank() && ttTerm.isNotBlank() && data.selectedTerm != ttTerm) {
+            return emptyList()
+        }
         val headers = data.headers
         fun cell(row: List<String>, name: String): String {
             val idx = headers.indexOfFirst { it.contains(name) }
@@ -511,11 +558,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 校验登录状态后执行动作，失效则唤起登录页。 */
-    fun requireLoginThen(action: () -> Unit) {
+    /** 标记当前登录态已确认有效，供启动/登录成功后调用。 */
+    fun markLoginVerified() {
+        loginVerifiedAt = System.currentTimeMillis()
+    }
+
+    /**
+     * 校验登录状态后执行动作，失效则唤起登录页。
+     * 近期已确认有效且未标记失效时直接放行，避免每次进入工具页都发网络请求造成延迟；
+     * WebView 内识别到登录页/裸 JSON 时会先清缓存并强制检查，由被动检测兜底。
+     */
+    fun requireLoginThen(forceCheck: Boolean = false, action: () -> Unit) {
+        if (!forceCheck && !sessionExpired &&
+            System.currentTimeMillis() - loginVerifiedAt < LOGIN_CACHE_MS
+        ) {
+            action()
+            return
+        }
         WebLoader.checkLoggedIn(getApplication()) { ok ->
             when (ok) {
-                true -> action()
+                true -> {
+                    loginVerifiedAt = System.currentTimeMillis()
+                    action()
+                }
                 false -> {
                     pendingLoginAction = action
                     sessionExpired = true
@@ -524,6 +589,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 null -> action()
             }
         }
+    }
+
+    /** 页面识别到会话失效后调用：清登录缓存并强制校验，避免短路放行后卡在登录页。 */
+    fun requireLoginAfterSessionLoss(action: () -> Unit) {
+        loginVerifiedAt = 0L
+        requireLoginThen(forceCheck = true, action = action)
     }
 
     /** 取出并清除待执行的登录动作。 */
@@ -730,6 +801,283 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     gradeError = "成绩解析失败：${it.message}"
                 }
         }
+    }
+
+    /**
+     * 课程成绩查询：加载 cjcx_frm 全量数据，筛选在原生端本地进行。
+     * 先展示缓存，联网成功后覆盖；会话失效仅标记，不打断已有数据。
+     */
+    /** 从缓存初始化课程成绩，返回是否命中。 */
+    fun initCourseScore(): Boolean {
+        if (courseScore != null) return true
+        val cached = parseCourseScoreCache() ?: return false
+        courseScore = cached
+        courseScoreFromCache = true
+        return true
+    }
+
+    /**
+     * 进程内首次进入课程成绩页：先展示缓存，总有网时在后台静默刷新。
+     * 断网时保持未完成，下次进入可重试。
+     */
+    fun autoRefreshCourseScoreOnce() {
+        if (courseScoreAutoRefreshDone) return
+        courseScoreAutoRefreshDone = true
+        initCourseScore()
+        if (!isNetworkAvailable()) return
+        requireLoginThen { loadCourseScores(silent = true) }
+    }
+
+    /** silent=true 时不遮挡已有缓存，失败也不覆盖当前数据。 */
+    fun loadCourseScores(force: Boolean = false, silent: Boolean = false) {
+        val seq = ++courseScoreSeq
+        val hasData = courseScore != null
+        if (!silent || !hasData) courseScoreLoading = true
+        if (!silent) courseScoreError = null
+        courseScoreLoginExpired = false
+        if (!force && !isNetworkAvailable()) {
+            courseScoreLoading = false
+            return
+        }
+        val url = WebLoader.BASE_URL + "/jsxsd/kscj/cjcx_frm"
+        WebLoader.fetchJson(
+            getApplication(),
+            url,
+            ParseScripts.courseScoreTriggerJs(courseScoreFilters),
+            postJs = ParseScripts.COURSE_SCORE_LIST_JS,
+            postDelayMs = 4500,
+            readyJs = ParseScripts.COURSE_SCORE_READY_JS
+        ) { json ->
+            if (seq != courseScoreSeq) return@fetchJson
+            courseScoreLoading = false
+            if (json == null) {
+                if (courseScore == null) courseScoreError = "加载失败，请检查网络后重试"
+                return@fetchJson
+            }
+            runCatching { parseCourseScore(json) }
+                .onSuccess { data ->
+                    if (data.isLogin) {
+                        courseScoreLoginExpired = true
+                        if (courseScore == null) courseScoreError = "登录会话已失效，请重新登录"
+                        return@onSuccess
+                    }
+                    if (data.error.isNotBlank() && data.rows.isEmpty()) {
+                        if (courseScore == null) courseScoreError = data.error
+                        return@onSuccess
+                    }
+                    courseScore = data
+                    courseScoreFromCache = false
+                    courseScoreError = null
+                    if (courseScoreFilters == CourseScoreFilters()) {
+                        prefs().edit().putString("course_score_cache", json).apply()
+                    }
+                }
+                .onFailure {
+                    if (courseScore == null) courseScoreError = "成绩解析失败：${it.message}"
+                }
+        }
+    }
+
+    /** 按筛选条件重新查询课程成绩；筛选条件本地保存，数据由服务端重新返回。 */
+    fun applyCourseScoreFilters(filters: CourseScoreFilters) {
+        courseScoreFilters = filters
+        val seq = ++courseScoreSeq
+        courseScoreLoading = true
+        courseScoreError = null
+        courseScoreLoginExpired = false
+        if (!isNetworkAvailable()) {
+            courseScoreLoading = false
+            courseScoreError = "无网络连接，筛选未生效"
+            return
+        }
+        val url = WebLoader.BASE_URL + "/jsxsd/kscj/cjcx_frm"
+        WebLoader.fetchJson(
+            getApplication(),
+            url,
+            ParseScripts.courseScoreTriggerJs(filters),
+            postJs = ParseScripts.COURSE_SCORE_LIST_JS,
+            postDelayMs = 4500,
+            readyJs = ParseScripts.COURSE_SCORE_FILTER_READY_JS
+        ) { json ->
+            if (seq != courseScoreSeq) return@fetchJson
+            courseScoreLoading = false
+            if (json == null) {
+                courseScoreError = "筛选失败，请重试"
+                return@fetchJson
+            }
+            runCatching { parseCourseScore(json) }
+                .onSuccess { data ->
+                    if (data.isLogin) {
+                        courseScoreLoginExpired = true
+                        return@onSuccess
+                    }
+                    courseScore = data
+                    courseScoreFromCache = false
+                    courseScoreError = data.error.ifBlank { null }
+                }
+                .onFailure { courseScoreError = "成绩解析失败：${it.message}" }
+        }
+    }
+
+    /** 读取课程成绩缓存；无缓存或解析失败返回 null。 */
+    private fun parseCourseScoreCache(): CourseScoreData? {
+        val json = prefs().getString("course_score_cache", null) ?: return null
+        return runCatching { parseCourseScore(json) }.getOrNull()
+    }
+
+    /** 解析 COURSE_SCORE_LIST_JS 的结果 JSON。 */
+    private fun parseCourseScore(json: String): CourseScoreData {
+        val root = JSONObject(json)
+        fun opts(key: String) = root.optJSONArray(key)?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                TermOption(o.optString("v"), o.optString("t"))
+            }
+        } ?: emptyList()
+        val statsRoot = root.optJSONObject("stats")
+        fun stat(key: String) = CourseScoreStat(statsRoot?.optString(key) ?: "")
+        val stats = CourseScoreStats(
+            pjxfjd = stat("pjxfjd"),
+            jqpjf = CourseScoreStat(statsRoot?.optString("jqpjf") ?: "", statsRoot?.optString("jqpjfpm") ?: ""),
+            bxjqpjf = CourseScoreStat(statsRoot?.optString("bxjqpjf") ?: "", statsRoot?.optString("bxjqpjfpm") ?: ""),
+            sspjf = stat("sspjf")
+        )
+        val headers = root.optJSONArray("headers")?.let { arr ->
+            (0 until arr.length()).map { arr.optString(it) }
+        } ?: emptyList()
+        val rows = mutableListOf<List<String>>()
+        root.optJSONArray("rows")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONArray(i) ?: continue
+                rows.add((0 until r.length()).map { r.optString(it) })
+            }
+        }
+        val refs = mutableListOf<CourseScoreRef>()
+        root.optJSONArray("refs")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                refs.add(CourseScoreRef(
+                    o.optString("xs0101id"), o.optString("jx0404id"),
+                    o.optString("cj0708id"), o.optString("zcj")
+                ))
+            }
+        }
+        return CourseScoreData(
+            zytypes = opts("zytypes"), terms = opts("terms"), kcxzs = opts("kcxzs"),
+            kcsxs = opts("kcsxs"), xsfs = opts("xsfs"), headers = headers, rows = rows,
+            refs = refs, stats = stats,
+            error = root.optString("error"), isLogin = root.optBoolean("isLogin")
+        )
+    }
+
+    // ---------- 培养方案查询 ----------
+    /** 从缓存初始化培养方案，返回是否命中。 */
+    fun initTrainingPlan(): Boolean {
+        if (trainingPlan != null) return true
+        val raw = prefs().getString("training_plan_cache", null) ?: return false
+        val cached = runCatching { parseTrainingPlan(raw) }.getOrNull() ?: return false
+        if (cached.isLogin) return false
+        trainingPlan = cached
+        trainingPlanFromCache = true
+        return true
+    }
+
+    /**
+     * 进程内首次进入培养方案页：先展示缓存，总有网时在后台静默刷新。
+     * 断网时保持未完成，下次进入可重试。
+     */
+    fun autoRefreshTrainingPlanOnce() {
+        if (trainingPlanAutoRefreshDone) return
+        trainingPlanAutoRefreshDone = true
+        initTrainingPlan()
+        if (!isNetworkAvailable()) return
+        requireLoginThen { loadTrainingPlan(silent = true) }
+    }
+
+    /** 加载培养方案；force 表示忽略网络状态强制请求，silent 不遮挡已有缓存。 */
+    fun loadTrainingPlan(
+        force: Boolean = false,
+        filters: TrainingPlanFilters = trainingPlanFilters,
+        silent: Boolean = false
+    ) {
+        val seq = ++trainingPlanSeq
+        val hasData = trainingPlan != null
+        if (!silent || !hasData) trainingPlanLoading = true
+        if (!silent) trainingPlanError = null
+        trainingPlanLoginExpired = false
+        if (!force && !isNetworkAvailable()) {
+            trainingPlanLoading = false
+            return
+        }
+        val url = WebLoader.BASE_URL + "/jsxsd/pyfa/pyfa_query"
+        WebLoader.fetchJson(
+            getApplication(),
+            url,
+            ParseScripts.trainingPlanInitJs(filters),
+            postJs = ParseScripts.TRAINING_PLAN_COLLECT_JS,
+            postDelayMs = 5000,
+            readyJs = ParseScripts.TRAINING_PLAN_READY_JS
+        ) { json ->
+            if (seq != trainingPlanSeq) return@fetchJson
+            trainingPlanLoading = false
+            if (json == null) {
+                if (trainingPlan == null) trainingPlanError = "加载失败，请检查网络后重试"
+                return@fetchJson
+            }
+            runCatching { parseTrainingPlan(json) }
+                .onSuccess { data ->
+                    when {
+                        data.isLogin -> {
+                            trainingPlanLoginExpired = true
+                            if (trainingPlan == null) trainingPlanError = "登录会话已失效，请重新登录"
+                        }
+                        data.error.isNotBlank() && data.rows.isEmpty() -> {
+                            if (trainingPlan == null || !silent) trainingPlanError = data.error
+                        }
+                        else -> {
+                            trainingPlan = data
+                            trainingPlanFilters = filters
+                            trainingPlanFromCache = false
+                            trainingPlanError = null
+                            if (filters == TrainingPlanFilters()) {
+                                prefs().edit().putString("training_plan_cache", json).apply()
+                            }
+                        }
+                    }
+                }
+                .onFailure { if (trainingPlan == null) trainingPlanError = "培养方案解析失败：${it.message}" }
+        }
+    }
+
+    /** 按筛选条件重新查询培养方案。 */
+    fun applyTrainingPlanFilters(filters: TrainingPlanFilters) {
+        loadTrainingPlan(force = true, filters = filters)
+    }
+
+    private fun parseTrainingPlan(json: String): TrainingPlanData {
+        val root = JSONObject(json)
+        fun opts(key: String) = root.optJSONArray(key)?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                TermOption(o.optString("v"), o.optString("t"))
+            }
+        } ?: emptyList()
+        val headers = root.optJSONArray("headers")?.let { arr ->
+            (0 until arr.length()).map { arr.optString(it) }
+        } ?: emptyList()
+        val rows = mutableListOf<List<String>>()
+        root.optJSONArray("rows")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONArray(i) ?: continue
+                rows.add((0 until r.length()).map { r.optString(it) })
+            }
+        }
+        return TrainingPlanData(
+            terms = opts("terms"), headers = headers, rows = rows,
+            totalCredits = root.optDouble("totalCredits", 0.0),
+            totalHours = root.optInt("totalHours", 0),
+            error = root.optString("error"), isLogin = root.optBoolean("isLogin")
+        )
     }
 
     /** 抓取成绩详情页分项分数并排版为 HTML；带序号以丢弃旧弹窗结果。 */

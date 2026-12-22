@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.lindajw.app.ui.AppRoot
 import com.lindajw.app.data.AppSettings
+import com.lindajw.app.data.UserScriptStore
 import com.lindajw.app.ui.theme.NEFUTheme
 
 class MainActivity : ComponentActivity() {
@@ -15,6 +16,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         CookieManager.getInstance().setAcceptCookie(true)
         AppSettings.init(this)
+        UserScriptStore.init(this)
         setContent {
             NEFUTheme {
                 AppRoot()
