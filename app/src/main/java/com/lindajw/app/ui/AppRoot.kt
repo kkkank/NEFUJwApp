@@ -55,6 +55,7 @@ fun AppRoot() {
     val context = LocalContext.current
     var showManualLogin by rememberSaveable { mutableStateOf(false) }
     var currentTool by remember { mutableStateOf<Tool?>(null) }
+    var settingsOpen by remember { mutableStateOf(false) }
     var loginKey by remember { mutableIntStateOf(0) }
     var startupGate by remember { mutableIntStateOf(0) }
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -176,6 +177,8 @@ fun AppRoot() {
             vm,
             currentTool = currentTool,
             onToolChange = { currentTool = it },
+            settingsOpen = settingsOpen,
+            onSettingsChange = { settingsOpen = it },
             onLoginRequest = { showLogin() }
         )
     }
@@ -215,6 +218,8 @@ fun MainScaffold(
     vm: AppViewModel,
     currentTool: Tool?,
     onToolChange: (Tool?) -> Unit,
+    settingsOpen: Boolean,
+    onSettingsChange: (Boolean) -> Unit,
     onLoginRequest: () -> Unit
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -226,8 +231,8 @@ fun MainScaffold(
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            // 进入工具网页后隐藏底部导航，让 WebView 占满全屏；返回列表后恢复
-            if (currentTool == null) {
+            // 进入工具网页或设置页后隐藏底部导航，返回列表后恢复
+            if (currentTool == null && !settingsOpen) {
                 NavigationBar {
                     val items = listOf(
                         Triple("主页", Icons.Filled.Home, 0),
@@ -254,6 +259,8 @@ fun MainScaffold(
                     vm = vm,
                     currentTool = currentTool,
                     onToolChange = onToolChange,
+                    settingsOpen = settingsOpen,
+                    onSettingsChange = onSettingsChange,
                     onLoginRequest = onLoginRequest
                 )
             }

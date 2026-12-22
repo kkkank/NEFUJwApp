@@ -87,13 +87,14 @@ fun ToolsScreen(
     vm: AppViewModel,
     currentTool: Tool?,
     onToolChange: (Tool?) -> Unit,
+    settingsOpen: Boolean,
+    onSettingsChange: (Boolean) -> Unit,
     onLoginRequest: () -> Unit = {}
 ) {
-    var settingsOpen by remember { mutableStateOf(false) }
     when {
         settingsOpen -> SettingsScreen(
             vm = vm,
-            onBack = { settingsOpen = false },
+            onBack = { onSettingsChange(false) },
             onLoginRequest = onLoginRequest
         )
         currentTool?.path == COURSE_SCORE_PATH -> CourseScoreScreen(
@@ -111,7 +112,7 @@ fun ToolsScreen(
         )
         else -> ToolsList(onOpen = { tool ->
             if (tool.path.isBlank()) {
-                settingsOpen = true
+                onSettingsChange(true)
             } else {
                 // 进入网页功能前先确认登录态，未登录则登录后重放打开动作
                 vm.requireLoginThen { onToolChange(tool) }
