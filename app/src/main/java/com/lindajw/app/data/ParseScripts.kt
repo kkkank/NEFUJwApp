@@ -28,6 +28,8 @@ object ParseScripts {
         val fields = values.entries.joinToString(", ") { (k, v) -> "$k:'${jsQuote(v)}'" }
         return """
 (function(){
+  var tries=0;
+  function later(){ if(tries++<80) setTimeout(wait,150); else finish(false); }
   function submit(){
     try{
       if(window.layui&&window.layui.form){
@@ -37,15 +39,15 @@ object ParseScripts {
         $fallbackSetters
       }
       var btn=document.querySelector('button[lay-filter="$buttonFilter"]');
-      if(!btn) finish();
-    }catch(e){ finish(); }
+      if(!btn){ later(); return; }
+      btn.click();
+    }catch(e){ later(); }
   }
-  var tries=0;
   function wait(){
     var c=window.layui&&window.layui.table&&window.layui.table.cache;
     var ready=false;
     $readyJs
-    if((ready&&window.layui&&window.layui.form)||tries++>15){ submit(); return; }
+    if((ready&&window.layui&&window.layui.form)||tries++>40){ submit(); return; }
     setTimeout(wait,100);
   }
   wait();
@@ -55,7 +57,8 @@ object ParseScripts {
 
     /**
      * 分页采集器：安装 XHR 钩子后复用页面自身分页控件逐页读取，合并所有页数据。
-     * 不依赖服务端单页 limit 上限，也不构造查询请求；超时或页数为上限时结束并保留已采集数据。
+     * 不依赖服务端单页 limit 上限，也不构造查询请求；用 complete 区分采满与提前放弃，
+     * 供 Kotlin 侧避免用残缺结果覆盖已有完整缓存。
      * @param config 采集配置 JSON：urlKey、tableId/idKey、cols/minCols、noQuery
      * @param queryJs 触发首页查询的脚本片段，在钩子安装后执行
      */
@@ -63,8 +66,8 @@ object ParseScripts {
 (function(){
   var cfg=__CONFIG__;
   var MAX_PAGES=60;
-  var state={done:false,rows:[],cacheRows:[],domRows:[],count:0,stats:null,responses:0,
-             seen:{},seenCache:{},seenDom:{},lastClick:0,guard:null,tableId:''};
+  var state={done:false,complete:false,aborted:false,rows:[],cacheRows:[],domRows:[],count:0,stats:null,responses:0,
+             seen:{},seenCache:{},seenDom:{},lastClick:0,guard:null,tableId:'',pages:0};
   window.__qz=state;
   function resolveTableId(){
     if(cfg.tableId) return cfg.tableId;
@@ -128,8 +131,15 @@ object ParseScripts {
       if(!state.seenDom[k]){ state.seenDom[k]=1; state.domRows.push(cells); }
     }
   }
-  function finish(){ if(state.done) return; state.done=true; if(state.guard) clearTimeout(state.guard); }
+  function finish(ok){
+    if(state.done) return;
+    state.done=true;
+    state.complete=!!ok;
+    state.aborted=!state.complete;
+    if(state.guard) clearTimeout(state.guard);
+  }
   function collectPage(){
+    state.pages++;
     captureCache(); captureDom();
     if(!state.count) state.count=readCount();
     advance();
@@ -138,14 +148,15 @@ object ParseScripts {
     if(state.done) return;
     var total=state.count||readCount();
     var got=cfg.cols ? state.domRows.length : Math.max(state.rows.length,state.cacheRows.length,state.domRows.length);
-    if((total>0&&got>=total)||state.responses>=MAX_PAGES){ finish(); return; }
+    if(total>0&&got>=total){ finish(true); return; }
+    if(state.responses>=MAX_PAGES){ finish(false); return; }
     var b=nextBtn();
-    if(!b){ finish(); return; }
+    if(!b){ finish(got>0&&(total<=0||got>=total)); return; }
     var now=Date.now();
     if(now-state.lastClick<180){ setTimeout(advance,120); return; }
     state.lastClick=now;
     if(state.guard) clearTimeout(state.guard);
-    state.guard=setTimeout(finish,3000);
+    state.guard=setTimeout(function(){ finish(false); },6000);
     b.click();
   }
   function hookXhr(){
@@ -175,13 +186,13 @@ object ParseScripts {
   try{
     __QUERY__
     if(cfg.noQuery) setTimeout(collectPage,200);
-  }catch(e){ finish(); }
+  }catch(e){ finish(false); }
 })()
 """.trimIndent()
         .replace("__CONFIG__", config)
         .replace("__QUERY__", queryJs)
 
-    /** 分页采集就绪探针：所有页读取完毕或采集器超时后返回 true。 */
+    /** 分页采集结束探针：全部页采满或提前放弃后返回 true，供第二段读取已采数据。 */
     val PAGINATION_READY_JS = """
 (function(){ return (window.__qz && window.__qz.done === true) ? 'true' : 'false'; })()
 """.trimIndent()
@@ -342,23 +353,27 @@ object ParseScripts {
     fun examTriggerJs(term: String?, category: String?): String {
         val query = """
 (function(){
-  var sel=document.querySelector('#xnxqid');
-  var sel2=document.querySelector('#xqlb');
-  function hasOpt(el,v){
-    if(!el||!v) return false;
-    for(var i=0;i<el.options.length;i++){ if(el.options[i].value===v) return true; }
-    return false;
+  var tries=0;
+  function start(){
+    var sel=document.querySelector('#xnxqid');
+    var sel2=document.querySelector('#xqlb');
+    function hasOpt(el,v){
+      if(!el||!v) return false;
+      for(var i=0;i<el.options.length;i++){ if(el.options[i].value===v) return true; }
+      return false;
+    }
+    var term='__TERM__';
+    var cat='__CAT__';
+    if(term && !hasOpt(sel,term)) term='';
+    if(term && sel) sel.value=term;
+    if(!term&&sel) term=sel.value;
+    if(cat && !hasOpt(sel2,cat)) cat='';
+    if(cat && sel2) sel2.value=cat;
+    if(!cat&&sel2) cat=sel2.value;
+    if(!window.reloadTable){ if(tries++<40) setTimeout(start,150); else finish(false); return; }
+    window.reloadTable({tableId:'dataTable',searchId:'dataSearch',url:'/jsxsd/xsks/xsksap_list',curr:1,params:{xnxqid:term,xqlb:cat}});
   }
-  var term='__TERM__';
-  var cat='__CAT__';
-  if(term && !hasOpt(sel,term)) term='';
-  if(term && sel) sel.value=term;
-  if(!term&&sel) term=sel.value;
-  if(cat && !hasOpt(sel2,cat)) cat='';
-  if(cat && sel2) sel2.value=cat;
-  if(!cat&&sel2) cat=sel2.value;
-  if(!window.reloadTable){ finish(); return; }
-  window.reloadTable({tableId:'dataTable',searchId:'dataSearch',url:'/jsxsd/xsks/xsksap_list',curr:1,params:{xnxqid:term,xqlb:cat}});
+  start();
 })()
 """.trimIndent()
             .replace("__TERM__", term ?: "")
@@ -395,6 +410,7 @@ object ParseScripts {
     if(first&&first.cells.length>=10){ target=tables[t]; break; }
   }
   var qz=window.__qz;
+  if(qz){ out.complete=!!qz.complete; out.pages=qz.pages; out.total=qz.count; }
   if(qz&&qz.domRows&&qz.domRows.length){
     out.rows=qz.domRows.slice();
   }else if(target){
@@ -490,6 +506,7 @@ object ParseScripts {
     }
   }
   var qz=window.__qz;
+  if(qz){ out.complete=!!qz.complete; out.pages=qz.pages; out.total=qz.count; }
   if(qz&&qz.cacheRows&&qz.cacheRows.length){
     pushItems(qz.cacheRows);
   }else{
@@ -611,6 +628,7 @@ if(c){ for(var id in c){ var a=c[id]; if(a&&a.length&&a[0]&&('kc_mc' in a[0])){ 
   }
   var p=statVal('#pjxfjd'), j=statVal('#jqpjf'), b=statVal('#bxjqpjf'), s=statVal('#sspjf');
   var qz=window.__qz;
+  if(qz){ out.complete=!!qz.complete; out.pages=qz.pages; out.total=qz.count; }
   var d=(qz&&qz.stats)||{};
   var st=(d&&typeof d==='object')?d:{};
   function pick(a,b){ return a!=null&&a!==''?clean(a):b; }
@@ -682,6 +700,7 @@ var inp=document.querySelector('#kcxx'); if(inp) inp.value='${q(f.kcxx)}';
   out.isLogin=!!(document.getElementById('userAccount')&&document.getElementById('userPassword'))||
               (document.title||'').indexOf('登录')>=0;
   var qz=window.__qz;
+  if(qz){ out.complete=!!qz.complete; out.pages=qz.pages; out.total=qz.count; }
   var d=(qz&&qz.stats)||{};
   var arr=null;
   if(qz&&qz.rows&&qz.rows.length) arr=qz.rows;

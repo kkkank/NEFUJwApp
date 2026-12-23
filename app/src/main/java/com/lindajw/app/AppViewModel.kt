@@ -43,6 +43,10 @@ private const val LOGIN_CACHE_MS = 10 * 60 * 1000L
 /** 表格解析结果：表头与数据行。 */
 private data class JsonTable(val headers: List<String>, val rows: List<List<String>>)
 
+/** 分页采集是否完整；旧缓存无该字段时按完整处理。 */
+private fun isPageCollectionComplete(json: String): Boolean =
+    runCatching { JSONObject(json).optBoolean("complete", true) }.getOrDefault(true)
+
 /** 解析下拉选项数组 [{v,t}]，忽略空值项。 */
 private fun optTermOptions(root: JSONObject, key: String): List<TermOption> {
     val arr = root.optJSONArray(key) ?: return emptyList()
@@ -615,13 +619,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             url,
             ParseScripts.examTriggerJs(term, category),
             postJs = ParseScripts.EXAM_COLLECT_JS,
-            postDelayMs = 9000,
-            timeoutMs = 20000,
+            postDelayMs = 20000,
+            timeoutMs = 28000,
             readyJs = ParseScripts.PAGINATION_READY_JS
         ) { json ->
             if (seq != examLoadSeq) return@fetchJson
             if (json == null && retryOnTimeout) {
-                loadExams(term, category, retryOnTimeout = false)
+                loadExams(term, category, retryOnTimeout = false, silent = silent)
                 return@fetchJson
             }
             if (json == null) {
@@ -647,10 +651,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
                         else -> {
+                            val complete = isPageCollectionComplete(json)
+                            if (!complete && exam != null) return@onSuccess
                             exam = data
                             examFromCache = false
                             if (data.selectedTerm.isNotBlank()) examTerm = data.selectedTerm
-                            prefs().edit().putString("exam_cache", json).apply()
+                            if (complete) prefs().edit().putString("exam_cache", json).apply()
                             examError = null
                             refreshEffectiveCourses()
                         }
@@ -714,7 +720,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             url,
             ParseScripts.gradeTriggerJs(term, kind),
             postJs = ParseScripts.GRADE_LIST_JS,
-            postDelayMs = 8000,
+            postDelayMs = 20000,
             readyJs = ParseScripts.PAGINATION_READY_JS
         ) { json ->
             gradeLoading = false
@@ -747,6 +753,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ids.add(o?.optString("id").orEmpty())
                         JSONArray(baseKeys.map { k -> o?.optString(k).orEmpty() })
                     }
+                    val complete = isPageCollectionComplete(json)
+                    if (!complete && grade != null) return@onSuccess
                     val out = JSONObject().apply {
                         put("terms", terms)
                         put("selectedTerm", selTerm)
@@ -754,6 +762,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         put("selectedKind", selKind)
                         put("headers", JSONArray(baseHeaders))
                         put("rows", JSONArray(rows))
+                        put("complete", complete)
                     }
                     val resultJson = out.toString()
                     runCatching { parseGrade(resultJson) }
@@ -825,10 +834,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         if (courseScore == null) courseScoreError = data.error
                         return@onSuccess
                     }
+                    val complete = isPageCollectionComplete(json)
+                    if (!complete && courseScore != null) return@onSuccess
                     courseScore = data
                     courseScoreFromCache = false
                     courseScoreError = null
-                    if (courseScoreFilters == CourseScoreFilters()) {
+                    if (complete && courseScoreFilters == CourseScoreFilters()) {
                         prefs().edit().putString("course_score_cache", json).apply()
                     }
                 }
@@ -878,7 +889,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             WebLoader.BASE_URL + "/jsxsd/kscj/cjcx_frm",
             ParseScripts.courseScoreTriggerJs(filters),
             postJs = ParseScripts.COURSE_SCORE_LIST_JS,
-            postDelayMs = 9000,
+            postDelayMs = 20000,
             readyJs = ParseScripts.PAGINATION_READY_JS,
             onResult = onResult
         )
@@ -957,7 +968,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             url,
             ParseScripts.trainingPlanInitJs(filters),
             postJs = ParseScripts.TRAINING_PLAN_COLLECT_JS,
-            postDelayMs = 9000,
+            postDelayMs = 20000,
             readyJs = ParseScripts.PAGINATION_READY_JS
         ) { json ->
             if (seq != trainingPlanSeq) return@fetchJson
@@ -977,11 +988,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             if (trainingPlan == null || !silent) trainingPlanError = data.error
                         }
                         else -> {
+                            val complete = isPageCollectionComplete(json)
+                            if (!complete && trainingPlan != null) return@onSuccess
                             trainingPlan = data
                             trainingPlanFilters = filters
                             trainingPlanFromCache = false
                             trainingPlanError = null
-                            if (filters == TrainingPlanFilters()) {
+                            if (complete && filters == TrainingPlanFilters()) {
                                 prefs().edit().putString("training_plan_cache", json).apply()
                             }
                         }
