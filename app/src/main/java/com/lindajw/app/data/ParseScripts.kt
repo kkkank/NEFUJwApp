@@ -1,6 +1,5 @@
 package com.lindajw.app.data
 
-import org.json.JSONObject
 
 /**
  * 注入 WebView 执行的只读解析脚本，依据教务页面 DOM 结构提取数据。
@@ -10,33 +9,181 @@ import org.json.JSONObject
  */
 object ParseScripts {
 
+    /** 将筛选值转义为 JS 单引号字符串字面量。 */
+    private fun jsQuote(value: String): String = value.replace("\\", "\\\\").replace("'", "\\'")
+
     /**
-     * 渲染就绪探针：数据行、layui 缓存或空结果提示任一出现即视为渲染完成。
-     * 供 fetchJson 两段式加载轮询使用。
+     * 生成 layui 表单查询脚本：表单就绪后填入筛选值，并点击页面自带查询按钮。
+     * @param values 表单字段名到取值的映射
+     * @param fallbackSetters 无 layui.form 时的 DOM 赋值语句
+     * @param buttonFilter 查询按钮的 lay-filter 值
+     * @param readyJs 基于局部变量 c（layui.table.cache）与 ready 的就绪判断语句
      */
-    val RENDER_READY_JS = """
+    private fun layuiQueryJs(
+        values: Map<String, String>,
+        fallbackSetters: String,
+        buttonFilter: String,
+        readyJs: String
+    ): String {
+        val fields = values.entries.joinToString(", ") { (k, v) -> "$k:'${jsQuote(v)}'" }
+        return """
 (function(){
-  try{
-    var tables=document.querySelectorAll('.layui-table');
-    for(var t=0;t<tables.length;t++){
-      var trs=tables[t].querySelectorAll('tbody tr');
-      for(var r=0;r<trs.length;r++){
-        if(trs[r].querySelectorAll('td').length>=10) return 'true';
+  function submit(){
+    try{
+      if(window.layui&&window.layui.form){
+        window.layui.form.val('search',{$fields});
+        window.layui.form.render('select','search');
+      }else{
+        $fallbackSetters
       }
-    }
-  }catch(e){}
-  try{
-    if(window.layui&&window.layui.table&&window.layui.table.cache){
-      var c=window.layui.table.cache;
-      for(var id in c){ if(c[id]&&c[id].length>0) return 'true'; }
-    }
-  }catch(e){}
-  try{
-    var b=(document.body&&(document.body.innerText||document.body.textContent))||'';
-    if(b.indexOf('无数据')>=0||b.indexOf('暂无')>=0||b.indexOf('没有查询到')>=0||b.indexOf('无记录')>=0) return 'true';
-  }catch(e){}
-  return 'false';
+      var btn=document.querySelector('button[lay-filter="$buttonFilter"]');
+      if(!btn) finish();
+    }catch(e){ finish(); }
+  }
+  var tries=0;
+  function wait(){
+    var c=window.layui&&window.layui.table&&window.layui.table.cache;
+    var ready=false;
+    $readyJs
+    if((ready&&window.layui&&window.layui.form)||tries++>15){ submit(); return; }
+    setTimeout(wait,100);
+  }
+  wait();
 })()
+""".trimIndent()
+    }
+
+    /**
+     * 分页采集器：安装 XHR 钩子后复用页面自身分页控件逐页读取，合并所有页数据。
+     * 不依赖服务端单页 limit 上限，也不构造查询请求；超时或页数为上限时结束并保留已采集数据。
+     * @param config 采集配置 JSON：urlKey、tableId/idKey、cols/minCols、noQuery
+     * @param queryJs 触发首页查询的脚本片段，在钩子安装后执行
+     */
+    private fun paginationCollectorJs(config: String, queryJs: String): String = """
+(function(){
+  var cfg=__CONFIG__;
+  var MAX_PAGES=60;
+  var state={done:false,rows:[],cacheRows:[],domRows:[],count:0,stats:null,responses:0,
+             seen:{},seenCache:{},seenDom:{},lastClick:0,guard:null,tableId:''};
+  window.__qz=state;
+  function resolveTableId(){
+    if(cfg.tableId) return cfg.tableId;
+    try{
+      var c=window.layui&&window.layui.table&&window.layui.table.cache;
+      if(c){ for(var id in c){ var a=c[id];
+        if(a&&a.length&&typeof a[0]==='object'&&(!cfg.idKey||(cfg.idKey in a[0]))) return id;
+      } }
+    }catch(e){}
+    var vs=document.querySelectorAll('.layui-table-view[lay-id]');
+    return vs.length?vs[0].getAttribute('lay-id'):'';
+  }
+  state.tableId=resolveTableId();
+  function readCount(){
+    var v=document.querySelector('.layui-laypage-count');
+    if(v){ var m=(v.textContent||'').match(/(\d+)/); if(m) return parseInt(m[1],10); }
+    return 0;
+  }
+  function nextBtn(){
+    var sel=state.tableId?'.layui-table-view[lay-id="'+state.tableId+'"] .layui-laypage-next:not(.layui-disabled)':'';
+    var b=sel?document.querySelector(sel):null;
+    return b||document.querySelector('.layui-laypage-next:not(.layui-disabled)');
+  }
+  function mergeRows(arr,seen,out){
+    if(!arr||!arr.length) return 0;
+    var added=0;
+    for(var i=0;i<arr.length;i++){
+      var r=arr[i]; if(!r) continue;
+      var k=JSON.stringify(r);
+      if(!seen[k]){ seen[k]=1; out.push(r); added++; }
+    }
+    return added;
+  }
+  function captureCache(){
+    try{
+      var c=window.layui&&window.layui.table&&window.layui.table.cache;
+      if(!c) return;
+      var arr=c[state.tableId];
+      if(!arr&&cfg.idKey){
+        for(var id in c){ var a=c[id];
+          if(a&&a.length&&typeof a[0]==='object'&&(cfg.idKey in a[0])){ arr=a; state.tableId=id; break; }
+        }
+      }
+      mergeRows(arr,state.seenCache,state.cacheRows);
+    }catch(e){}
+  }
+  function captureDom(){
+    if(!cfg.cols) return;
+    var view=state.tableId?document.querySelector('.layui-table-view[lay-id="'+state.tableId+'"]'):null;
+    view=view||document.querySelector('.layui-table-view');
+    if(!view) return;
+    var body=view.querySelector('.layui-table-body.layui-table-main')||view.querySelector('.layui-table-body');
+    if(!body) return;
+    var trs=body.querySelectorAll('tbody tr');
+    for(var r=0;r<trs.length;r++){
+      var tds=trs[r].querySelectorAll('td');
+      if(tds.length<(cfg.minCols||cfg.cols)) continue;
+      var cells=[];
+      for(var j=0;j<cfg.cols&&j<tds.length;j++) cells.push((tds[j].textContent||'').replace(/\s+/g,' ').trim());
+      var k=cells.join(String.fromCharCode(1));
+      if(!state.seenDom[k]){ state.seenDom[k]=1; state.domRows.push(cells); }
+    }
+  }
+  function finish(){ if(state.done) return; state.done=true; if(state.guard) clearTimeout(state.guard); }
+  function collectPage(){
+    captureCache(); captureDom();
+    if(!state.count) state.count=readCount();
+    advance();
+  }
+  function advance(){
+    if(state.done) return;
+    var total=state.count||readCount();
+    var got=cfg.cols ? state.domRows.length : Math.max(state.rows.length,state.cacheRows.length,state.domRows.length);
+    if((total>0&&got>=total)||state.responses>=MAX_PAGES){ finish(); return; }
+    var b=nextBtn();
+    if(!b){ finish(); return; }
+    var now=Date.now();
+    if(now-state.lastClick<180){ setTimeout(advance,120); return; }
+    state.lastClick=now;
+    if(state.guard) clearTimeout(state.guard);
+    state.guard=setTimeout(finish,3000);
+    b.click();
+  }
+  function hookXhr(){
+    var oo=XMLHttpRequest.prototype.open, os=XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open=function(m,u){ this.__qzUrl=String(u||''); return oo.apply(this,arguments); };
+    XMLHttpRequest.prototype.send=function(){
+      var x=this;
+      x.addEventListener('load',function(){
+        if(x.__qzUrl.indexOf(cfg.urlKey)<0) return;
+        var d=null;
+        try{ d=JSON.parse(x.responseText); }catch(e){ return; }
+        if(!d||typeof d!=='object') return;
+        state.responses++;
+        var arr=Array.isArray(d)?d:(Array.isArray(d.data)?d.data:null);
+        if(arr&&cfg.idKey&&arr.length&&typeof arr[0]==='object'&&!(cfg.idKey in arr[0])) return;
+        if(arr) mergeRows(arr,state.seen,state.rows);
+        if(d.count!=null&&!isNaN(Number(d.count))) state.count=Math.max(state.count,Number(d.count));
+        if(!state.count) state.count=readCount();
+        if(d.pjxfjd!=null||d.jqpjf!=null||!state.stats) state.stats=d;
+        if(state.guard) clearTimeout(state.guard);
+        setTimeout(collectPage,200);
+      });
+      return os.apply(this,arguments);
+    };
+  }
+  hookXhr();
+  try{
+    __QUERY__
+    if(cfg.noQuery) setTimeout(collectPage,200);
+  }catch(e){ finish(); }
+})()
+""".trimIndent()
+        .replace("__CONFIG__", config)
+        .replace("__QUERY__", queryJs)
+
+    /** 分页采集就绪探针：所有页读取完毕或采集器超时后返回 true。 */
+    val PAGINATION_READY_JS = """
+(function(){ return (window.__qz && window.__qz.done === true) ? 'true' : 'false'; })()
 """.trimIndent()
 
     /** 分数就绪探针：主文档或同源 iframe 出现分项 / 总成绩 / 说明节点即就绪。 */
@@ -191,33 +338,33 @@ object ParseScripts {
 })()
 """.trimIndent()
 
-    /** 考试第一段：调用页面自带的 reloadTable 触发查询，缺省参数取当前下拉框值。 */
-    fun examTriggerJs(term: String?, category: String?): String = """
+    /** 考试第一段：调用页面自带的 reloadTable 触发查询，并逐页采集全部结果。 */
+    fun examTriggerJs(term: String?, category: String?): String {
+        val query = """
 (function(){
-  try{
-    var sel=document.querySelector('#xnxqid');
-    var sel2=document.querySelector('#xqlb');
-    function hasOpt(el,v){
-      if(!el||!v) return false;
-      for(var i=0;i<el.options.length;i++){ if(el.options[i].value===v) return true; }
-      return false;
-    }
-    var term='__TERM__';
-    var cat='__CAT__';
-    if(term && !hasOpt(sel,term)) term='';
-    if(term && sel) sel.value=term;
-    if(!term&&sel) term=sel.value;
-    if(cat && !hasOpt(sel2,cat)) cat='';
-    if(cat && sel2) sel2.value=cat;
-    if(!cat&&sel2) cat=sel2.value;
-    if(!window.reloadTable) return {triggered:false,err:'reloadTable missing',term:term};
-    window.reloadTable({tableId:'dataTable',searchId:'dataSearch',url:'/jsxsd/xsks/xsksap_list',curr:1,params:{xnxqid:term,xqlb:cat}});
-    return {triggered:true,term:term,cat:cat};
-  }catch(e){ return {triggered:false,err:String(e)}; }
+  var sel=document.querySelector('#xnxqid');
+  var sel2=document.querySelector('#xqlb');
+  function hasOpt(el,v){
+    if(!el||!v) return false;
+    for(var i=0;i<el.options.length;i++){ if(el.options[i].value===v) return true; }
+    return false;
+  }
+  var term='__TERM__';
+  var cat='__CAT__';
+  if(term && !hasOpt(sel,term)) term='';
+  if(term && sel) sel.value=term;
+  if(!term&&sel) term=sel.value;
+  if(cat && !hasOpt(sel2,cat)) cat='';
+  if(cat && sel2) sel2.value=cat;
+  if(!cat&&sel2) cat=sel2.value;
+  if(!window.reloadTable){ finish(); return; }
+  window.reloadTable({tableId:'dataTable',searchId:'dataSearch',url:'/jsxsd/xsks/xsksap_list',curr:1,params:{xnxqid:term,xqlb:cat}});
 })()
 """.trimIndent()
-        .replace("__TERM__", term ?: "")
-        .replace("__CAT__", category ?: "")
+            .replace("__TERM__", term ?: "")
+            .replace("__CAT__", category ?: "")
+        return paginationCollectorJs("{urlKey:'xsksap_list',tableId:'dataTable',cols:13,minCols:10}", query)
+    }
 
     /**
      * 考试第二段：解析渲染完成的表格。
@@ -247,7 +394,10 @@ object ParseScripts {
     var first=trs.length?trs[0]:null;
     if(first&&first.cells.length>=10){ target=tables[t]; break; }
   }
-  if(target){
+  var qz=window.__qz;
+  if(qz&&qz.domRows&&qz.domRows.length){
+    out.rows=qz.domRows.slice();
+  }else if(target){
     var rows=target.querySelectorAll('tbody tr');
     for(var r=0;r<rows.length;r++){
       var tds=rows[r].querySelectorAll('td');
@@ -274,35 +424,33 @@ object ParseScripts {
 
     /**
      * 成绩第一段：把主页传入的学期 / 考试性质写入本页下拉框（仅当选项中存在）。
-     * 数据已在 layui.table.cache 中，无需点击查询——GET 查询会触发导航并丢失登录态。
+     * 不主动触发 GET 查询（会导航并丢失登录态），仅通过分页控件逐页读取已有结果。
      */
-    fun gradeTriggerJs(term: String?, kind: String?): String = """
+    fun gradeTriggerJs(term: String?, kind: String?): String {
+        val query = """
 (function(){
-  var out={triggered:false,clicked:false,skipped:false,term:'',kind:'',err:'',via:'readonly',hasRows:false};
-  try{
-    var sel=document.querySelector('#xnxqid');
-    var sel2=document.querySelector('#ksxz');
-    var term='__TERM__', kind='__KIND__';
-    out.hasRows=document.querySelectorAll('table tbody tr').length>1;
-    function hasOpt(el,v){
-      if(!el||!v) return false;
-      for(var i=0;i<el.options.length;i++){ if(el.options[i].value===v) return true; }
-      return false;
-    }
-    function setSel(el,v){
-      if(!el||!v||!hasOpt(el,v)) return;
-      el.value=v;
-      try{ el.dispatchEvent(new Event('change',{bubbles:true})); }catch(e){}
-      try{ if(el.onchange) el.onchange(); }catch(e){}
-    }
-    if(!out.hasRows){ setSel(sel,term); setSel(sel2,kind); }
-    out.term=sel?sel.value:''; out.kind=sel2?sel2.value:'';
-  }catch(e){ out.err=String(e); }
-  return out;
+  var sel=document.querySelector('#xnxqid');
+  var sel2=document.querySelector('#ksxz');
+  var term='__TERM__', kind='__KIND__';
+  var hasRows=document.querySelectorAll('table tbody tr').length>1;
+  function hasOpt(el,v){
+    if(!el||!v) return false;
+    for(var i=0;i<el.options.length;i++){ if(el.options[i].value===v) return true; }
+    return false;
+  }
+  function setSel(el,v){
+    if(!el||!v||!hasOpt(el,v)) return;
+    el.value=v;
+    try{ el.dispatchEvent(new Event('change',{bubbles:true})); }catch(e){}
+    try{ if(el.onchange) el.onchange(); }catch(e){}
+  }
+  if(!hasRows){ setSel(sel,term); setSel(sel2,kind); }
 })()
 """.trimIndent()
-        .replace("__TERM__", term ?: "")
-        .replace("__KIND__", kind ?: "")
+            .replace("__TERM__", term ?: "")
+            .replace("__KIND__", kind ?: "")
+        return paginationCollectorJs("{urlKey:'',idKey:'cj0703id',noQuery:true}", query)
+    }
 
     /** 成绩课程列表：从 layui.table.cache['dataTable'] 取课程字段 + cj0703id，并读取下拉框。 */
     val GRADE_LIST_JS = """
@@ -322,35 +470,42 @@ object ParseScripts {
   out.isLogin=!!(document.getElementById('userAccount')&&document.getElementById('userPassword'))||
               (document.title||'').indexOf('登录')>=0;
 
-  var docs=[{w:window,d:document}];
-  var ifs=document.querySelectorAll('iframe');
-  for(var i=0;i<ifs.length;i++){
-    try{ var cd=ifs[i].contentDocument; if(cd&&cd.body) docs.push({w:ifs[i].contentWindow,d:cd}); }catch(e){}
+  function pushItems(arr){
+    if(!arr||!arr.length||typeof arr[0]!=='object') return;
+    var keys=Object.keys(arr[0]);
+    if(keys.indexOf('cj0703id')<0) return;
+    for(var r=0;r<arr.length;r++){
+      var row=arr[r];
+      if(!row||!row.cj0703id) continue;
+      out.items.push({
+        id:String(row.cj0703id),
+        qxmc:String(row.qxmc||row.xqmc||''),
+        kch:String(row.kch||''),
+        kcmc:String(row.kcmc||''),
+        xf:String(row.xf||''),
+        zxs:String(row.zxs||''),
+        khfs:String(row.khfs||''),
+        kcsx:String(row.kcsx||'')
+      });
+    }
   }
-  for(var d=0;d<docs.length&&!out.items.length;d++){
-    var cache=docs[d].w&&docs[d].w.layui&&docs[d].w.layui.table&&docs[d].w.layui.table.cache;
-    if(!cache) continue;
-    for(var id in cache){
-      if(!Object.prototype.hasOwnProperty.call(cache,id)) continue;
-      var arr=cache[id];
-      if(!arr||!arr.length||typeof arr[0]!=='object') continue;
-      var keys=Object.keys(arr[0]);
-      if(keys.indexOf('cj0703id')<0) continue;
-      for(var r=0;r<arr.length;r++){
-        var row=arr[r];
-        if(!row||!row.cj0703id) continue;
-        out.items.push({
-          id:String(row.cj0703id),
-          qxmc:String(row.qxmc||row.xqmc||''),
-          kch:String(row.kch||''),
-          kcmc:String(row.kcmc||''),
-          xf:String(row.xf||''),
-          zxs:String(row.zxs||''),
-          khfs:String(row.khfs||''),
-          kcsx:String(row.kcsx||'')
-        });
+  var qz=window.__qz;
+  if(qz&&qz.cacheRows&&qz.cacheRows.length){
+    pushItems(qz.cacheRows);
+  }else{
+    var docs=[{w:window,d:document}];
+    var ifs=document.querySelectorAll('iframe');
+    for(var i=0;i<ifs.length;i++){
+      try{ var cd=ifs[i].contentDocument; if(cd&&cd.body) docs.push({w:ifs[i].contentWindow,d:cd}); }catch(e){}
+    }
+    for(var d=0;d<docs.length&&!out.items.length;d++){
+      var cache=docs[d].w&&docs[d].w.layui&&docs[d].w.layui.table&&docs[d].w.layui.table.cache;
+      if(!cache) continue;
+      for(var id in cache){
+        if(!Object.prototype.hasOwnProperty.call(cache,id)) continue;
+        pushItems(cache[id]);
+        if(out.items.length) break;
       }
-      if(out.items.length) break;
     }
   }
   return out;
@@ -406,72 +561,28 @@ object ParseScripts {
 """.trimIndent()
 
     /**
-     * 课程成绩查询（cjcx_frm）：设置六个筛选条件并触发页面自身查询，
-     * 通过 XHR 钩子直接捕获 cjcx_list 响应 JSON（含统计字段和完整行数据）。
+     * 课程成绩查询（cjcx_frm）：设置六个筛选条件并触发页面自身查询，逐页采集全部 cjcx_list 响应。
      */
-    fun courseScoreTriggerJs(f: com.lindajw.app.model.CourseScoreFilters): String = """
-(function(){
-  window.__csDone=false;
-  window.__csData=null;
-  function hookXhr(){
-    var oo=XMLHttpRequest.prototype.open, os=XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.open=function(m,u){ this.__csUrl=String(u||''); return oo.apply(this,arguments); };
-    XMLHttpRequest.prototype.send=function(){
-      var x=this;
-      x.addEventListener('load',function(){
-        if(x.__csUrl.indexOf('cjcx_list')>=0){
-          try{ window.__csData=JSON.parse(x.responseText); }catch(e){ window.__csData=null; }
-          window.__csDone=true;
-        }
-      });
-      return os.apply(this,arguments);
-    };
-  }
-  function submit(){
-    hookXhr();
-    try{
-      if(window.layui&&window.layui.form){
-        window.layui.form.val('search',{
-          zytype:'__ZYTYPE__', kksj:'__KKSJ__', kcxz:'__KCXZ__',
-          kcsx:'__KCSX__', xsfs:'__XSFS__', kcmc:'__KCMC__'
-        });
-        window.layui.form.render('select','search');
-      }else{
-        function setSel(s,v){ var e=document.querySelector(s); if(e) e.value=v; }
-        setSel('#zytype','__ZYTYPE__'); setSel('#kksj','__KKSJ__');
-        setSel('#kcxz','__KCXZ__'); setSel('#kcsx','__KCSX__'); setSel('#xsfs','__XSFS__');
-        var kc=document.querySelector('#kcmc'); if(kc) kc.value='__KCMC__';
-      }
-      var btn=document.querySelector('button[lay-filter="formSearch"]');
-      if(btn) btn.click(); else window.__csDone=true;
-    }catch(e){ window.__csDone=true; }
-  }
-  var tries=0;
-  function wait(){
-    var c=window.layui&&window.layui.table&&window.layui.table.cache;
-    var ready=false;
-    if(c){ for(var id in c){ var a=c[id]; if(a&&a.length&&a[0]&&('kc_mc' in a[0])){ ready=true; break; } } }
-    if((ready&&window.layui&&window.layui.form)||tries++>15){ submit(); return; }
-    setTimeout(wait,100);
-  }
-  wait();
-  return 'ok';
-})()
+    fun courseScoreTriggerJs(f: com.lindajw.app.model.CourseScoreFilters): String {
+        fun q(v: String) = jsQuote(v)
+        val query = layuiQueryJs(
+            values = linkedMapOf(
+                "zytype" to f.zytype, "kksj" to f.kksj, "kcxz" to f.kcxz,
+                "kcsx" to f.kcsx, "xsfs" to f.xsfs, "kcmc" to f.kcmc
+            ),
+            fallbackSetters = """
+function setSel(s,v){ var e=document.querySelector(s); if(e) e.value=v; }
+setSel('#zytype','${q(f.zytype)}'); setSel('#kksj','${q(f.kksj)}');
+setSel('#kcxz','${q(f.kcxz)}'); setSel('#kcsx','${q(f.kcsx)}'); setSel('#xsfs','${q(f.xsfs)}');
+var kc=document.querySelector('#kcmc'); if(kc) kc.value='${q(f.kcmc)}';
+""".trimIndent(),
+            buttonFilter = "formSearch",
+            readyJs = """
+if(c){ for(var id in c){ var a=c[id]; if(a&&a.length&&a[0]&&('kc_mc' in a[0])){ ready=true; break; } } }
 """.trimIndent()
-        .replace("__ZYTYPE__", f.zytype.replace("\\", "\\\\").replace("'", "\\'"))
-        .replace("__KKSJ__", f.kksj.replace("\\", "\\\\").replace("'", "\\'"))
-        .replace("__KCXZ__", f.kcxz.replace("\\", "\\\\").replace("'", "\\'"))
-        .replace("__KCSX__", f.kcsx.replace("\\", "\\\\").replace("'", "\\'"))
-        .replace("__XSFS__", f.xsfs.replace("\\", "\\\\").replace("'", "\\'"))
-        .replace("__KCMC__", f.kcmc.replace("\\", "\\\\").replace("'", "\\'"))
-
-    /** 课程成绩就绪探针：等待 cjcx_list 响应捕获完成。 */
-    val COURSE_SCORE_READY_JS = """
-(function(){ return window.__csDone===true ? 'true' : 'false'; })()
-""".trimIndent()
-
-    /** 与就绪探针一致：课程成绩筛选查询使用同一探针。 */
-    val COURSE_SCORE_FILTER_READY_JS = COURSE_SCORE_READY_JS
+        )
+        return paginationCollectorJs("{urlKey:'cjcx_list',tableId:'cjcx_table'}", query)
+    }
 
     /**
      * 课程成绩数据提取：优先取捕获的 cjcx_list 响应 JSON，回退 layui 缓存；
@@ -499,7 +610,8 @@ object ParseScripts {
     return {v:clean(el.textContent),r:r};
   }
   var p=statVal('#pjxfjd'), j=statVal('#jqpjf'), b=statVal('#bxjqpjf'), s=statVal('#sspjf');
-  var d=window.__csData;
+  var qz=window.__qz;
+  var d=(qz&&qz.stats)||{};
   var st=(d&&typeof d==='object')?d:{};
   function pick(a,b){ return a!=null&&a!==''?clean(a):b; }
   out.stats={
@@ -510,7 +622,7 @@ object ParseScripts {
   var keys=['xnxqid','kch','kc_mc','ksdw','zcjstr','cjbs','xf','zxs','jd','bcxq','ksfs','ksxz','kcsx','kcxzmc','txklb'];
   out.headers=['开课学期','课程编号','课程名称','开课单位','成绩','成绩标识','学分','总学时','绩点','补重学期','考核方式','考试性质','课程属性','课程性质','通选课类别'];
 
-  var arr=(d&&Array.isArray(d.data)&&d.data.length)?d.data:null;
+  var arr=(qz&&qz.rows&&qz.rows.length)?qz.rows:((d&&Array.isArray(d.data)&&d.data.length)?d.data:null);
   if(!arr){
     try{
       var c=window.layui&&window.layui.table&&window.layui.table.cache;
@@ -539,78 +651,21 @@ object ParseScripts {
 """.trimIndent()
 
     /**
-     * 培养方案（pyfa_query）：设置筛选条件并触发页面自身查询，捕获其真实请求参数，
-     * 再把分页参数改为 limit=1000 请求全量数据，避免只拿到当前页或参数封装不一致。
+     * 培养方案（pyfa_query）：设置筛选条件并触发页面自身查询，逐页采集全部分页数据。
      */
-    fun trainingPlanInitJs(f: com.lindajw.app.model.TrainingPlanFilters): String = """
-(function(){
-  window.__pfDone=false;
-  window.__pfData=null;
-  function fetchFull(url,fallback){
-    var full=url;
-    if(full.indexOf('page=')>=0) full=full.replace(/page=\d+/,'page=1');
-    else full+=(full.indexOf('?')>=0?'&':'?')+'page=1';
-    if(full.indexOf('limit=')>=0) full=full.replace(/limit=\d+/,'limit=1000');
-    else full+=(full.indexOf('?')>=0?'&':'?')+'limit=1000';
-    try{
-      var x=new XMLHttpRequest();
-      x.open('GET',full,true);
-      x.onreadystatechange=function(){
-        if(x.readyState!==4) return;
-        try{ window.__pfData=JSON.parse(x.responseText); }catch(e){ window.__pfData=fallback; }
-        window.__pfDone=true;
-      };
-      x.onerror=function(){ window.__pfData=fallback; window.__pfDone=true; };
-      x.send();
-    }catch(e){ window.__pfData=fallback; window.__pfDone=true; }
-  }
-  function hookXhr(){
-    var oo=XMLHttpRequest.prototype.open, os=XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.open=function(m,u){ this.__pfUrl=String(u||''); return oo.apply(this,arguments); };
-    XMLHttpRequest.prototype.send=function(){
-      var x=this;
-      x.addEventListener('load',function(){
-        if(x.__pfUrl.indexOf('pyfa_query')>=0){
-          var d=null;
-          try{ d=JSON.parse(x.responseText); }catch(e){}
-          if(x.__pfUrl.indexOf('limit=1000')>=0){ window.__pfData=d; window.__pfDone=true; }
-          else fetchFull(x.__pfUrl,d);
-        }
-      });
-      return os.apply(this,arguments);
-    };
-  }
-  function submit(){
-    hookXhr();
-    try{
-      if(window.layui&&window.layui.form){
-        window.layui.form.val('search',{kkxq:'__KKXQ__',kcxx:'__KCXX__'});
-        window.layui.form.render('select','search');
-      }else{
-        var sel=document.querySelector('#kkxq'); if(sel) sel.value='__KKXQ__';
-        var inp=document.querySelector('#kcxx'); if(inp) inp.value='__KCXX__';
-      }
-      var btn=document.querySelector('button[lay-filter="formDemo"]');
-      if(btn) btn.click(); else window.__pfDone=true;
-    }catch(e){ window.__pfDone=true; }
-  }
-  var tries=0;
-  function wait(){
-    var c=window.layui&&window.layui.table&&window.layui.table.cache;
-    if((c&&c['dataTable']&&window.layui&&window.layui.form)||tries++>15){ submit(); return; }
-    setTimeout(wait,100);
-  }
-  wait();
-  return 'ok';
-})()
-""".trimIndent()
-        .replace("__KKXQ__", f.kkxq.replace("\\", "\\\\").replace("'", "\\'"))
-        .replace("__KCXX__", f.kcxx.replace("\\", "\\\\").replace("'", "\\'"))
-
-    /** 培养方案就绪探针：等待捕获响应完成。 */
-    val TRAINING_PLAN_READY_JS = """
-(function(){ return window.__pfDone===true ? 'true' : 'false'; })()
-""".trimIndent()
+    fun trainingPlanInitJs(f: com.lindajw.app.model.TrainingPlanFilters): String {
+        fun q(v: String) = jsQuote(v)
+        val query = layuiQueryJs(
+            values = linkedMapOf("kkxq" to f.kkxq, "kcxx" to f.kcxx),
+            fallbackSetters = """
+var sel=document.querySelector('#kkxq'); if(sel) sel.value='${q(f.kkxq)}';
+var inp=document.querySelector('#kcxx'); if(inp) inp.value='${q(f.kcxx)}';
+""".trimIndent(),
+            buttonFilter = "formDemo",
+            readyJs = "ready=!!(c&&c['dataTable']);"
+        )
+        return paginationCollectorJs("{urlKey:'pyfa_query',tableId:'dataTable'}", query)
+    }
 
     /** 培养方案数据提取：优先取捕获的全量响应，失败回退 layui 当前页缓存。 */
     val TRAINING_PLAN_COLLECT_JS = """
@@ -626,9 +681,11 @@ object ParseScripts {
   }
   out.isLogin=!!(document.getElementById('userAccount')&&document.getElementById('userPassword'))||
               (document.title||'').indexOf('登录')>=0;
+  var qz=window.__qz;
+  var d=(qz&&qz.stats)||{};
   var arr=null;
-  var d=window.__pfData;
-  if(d&&d.data&&d.data.length) arr=d.data;
+  if(qz&&qz.rows&&qz.rows.length) arr=qz.rows;
+  else if(d&&d.data&&d.data.length) arr=d.data;
   else if(d&&Array.isArray(d)&&d.length) arr=d;
   if(!arr){
     try{

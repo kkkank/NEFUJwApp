@@ -8,7 +8,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Refresh
@@ -58,10 +55,13 @@ import androidx.core.content.ContextCompat
 import com.lindajw.app.AppViewModel
 import com.lindajw.app.data.CalendarHelper
 import com.lindajw.app.data.WebLoader
+import com.lindajw.app.ui.common.CacheStatusBanner
 import com.lindajw.app.ui.common.CaptionText
 import com.lindajw.app.ui.common.EmptyView
 import com.lindajw.app.ui.common.ErrorView
+import com.lindajw.app.ui.common.FilterChipsRow
 import com.lindajw.app.ui.common.LoadingView
+import com.lindajw.app.ui.common.LoginExpiredHint
 import com.lindajw.app.ui.common.OptionChip
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -147,24 +147,6 @@ fun ExamScreen(vm: AppViewModel) {
     }
 }
 
-/** 登录过期提示条，点击重新登录。 */
-@Composable
-private fun LoginExpiredHint(onClick: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-    ) {
-        TextButton(onClick = onClick) {
-            Text(
-                "登录已过期，当前显示本地缓存 · 点击刷新重新登录",
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-    }
-}
-
 /** 写入系统日历并提示结果。 */
 private fun writeExamEvent(context: Context, ev: ExamEvent) {
     val range = CalendarHelper.parseExamTime(ev.timeText)
@@ -220,13 +202,7 @@ private fun ExamSection(vm: AppViewModel, onAddCalendar: (ExamEvent) -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        FilterChipsRow {
             OptionChip(
                 fallbackLabel = "学期",
                 options = exam?.terms,
@@ -247,12 +223,12 @@ private fun ExamSection(vm: AppViewModel, onAddCalendar: (ExamEvent) -> Unit) {
             )
         }
 
-        if (vm.examLoading && exam != null) {
-            CaptionText(
-                text = if (vm.examFromCache) "正在刷新，当前显示缓存内容…" else "正在刷新…",
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-            )
-        }
+        CacheStatusBanner(
+            fromCache = vm.examFromCache,
+            loading = vm.examLoading,
+            cachedHint = "当前显示本地缓存，点右上角刷新获取最新考试安排",
+            visible = exam != null
+        )
 
         when {
             exam != null -> {
@@ -283,13 +259,7 @@ private fun GradeSection(vm: AppViewModel) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        FilterChipsRow {
             OptionChip(
                 fallbackLabel = "学期",
                 options = grade?.terms,
@@ -310,12 +280,12 @@ private fun GradeSection(vm: AppViewModel) {
             )
         }
 
-        if (vm.gradeLoading && grade != null) {
-            CaptionText(
-                text = if (vm.gradeFromCache) "正在刷新，当前显示缓存内容…" else "正在刷新…",
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-            )
-        }
+        CacheStatusBanner(
+            fromCache = vm.gradeFromCache,
+            loading = vm.gradeLoading,
+            cachedHint = "当前显示本地缓存，点右上角刷新获取最新成绩",
+            visible = grade != null
+        )
 
         when {
             grade != null -> {

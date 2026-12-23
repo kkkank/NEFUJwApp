@@ -21,27 +21,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,28 +35,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.zIndex
 import com.lindajw.app.AppViewModel
 import com.lindajw.app.data.WebLoader
 import com.lindajw.app.model.CourseScoreData
 import com.lindajw.app.model.CourseScoreFilters
 import com.lindajw.app.model.CourseScoreRef
 import com.lindajw.app.model.CourseScoreStat
-import com.lindajw.app.ui.common.CaptionText
+import com.lindajw.app.ui.common.CourseEntryCard
 import com.lindajw.app.ui.common.EmptyView
 import com.lindajw.app.ui.common.ErrorView
+import com.lindajw.app.ui.common.FilterChipsRow
+import com.lindajw.app.ui.common.FilterSearchBar
 import com.lindajw.app.ui.common.LoadingView
 import com.lindajw.app.ui.common.OptionChip
+import com.lindajw.app.ui.common.QueryStateNotices
+import com.lindajw.app.ui.common.StatCard
+import com.lindajw.app.ui.common.SubPageTopBar
 
 /** 课程成绩查询原生页：筛选 + 四项统计 + 成绩卡片列表 + 详情弹窗。 */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CourseScoreScreen(vm: AppViewModel, onClose: () -> Unit) {
     val data = vm.courseScore
@@ -98,26 +81,13 @@ fun CourseScoreScreen(vm: AppViewModel, onClose: () -> Unit) {
     fun currentFilters() = CourseScoreFilters(zytype, kksj, kcxz, kcsx, kcmc, xsfs)
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            modifier = Modifier.zIndex(1f),
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            ),
-            title = { Text("课程成绩查询", maxLines = 1) },
-            navigationIcon = {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                }
-            },
-            actions = {
-                IconButton(onClick = { vm.requireLoginThen { vm.loadCourseScores(force = true) } }) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新")
-                }
-            }
+        SubPageTopBar(
+            title = "课程成绩查询",
+            onBack = onClose,
+            onRefresh = { vm.requireLoginThen { vm.loadCourseScores(force = true) } },
+            loading = loading,
+            hasData = data != null
         )
-        if (loading && data != null) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
 
         if (data == null) {
             when {
@@ -161,54 +131,24 @@ private fun CourseScoreContent(
     onQuery: () -> Unit,
     onDetail: (Int) -> Unit
 ) {
-    val focusManager = LocalFocusManager.current
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                OptionChip("专业类型", data.zytypes, zytype, onZytype)
-                Spacer(Modifier.width(8.dp))
-                OptionChip("开课时间", data.terms, kksj, onKksj)
-                Spacer(Modifier.width(8.dp))
-                OptionChip("课程性质", data.kcxzs, kcxz, onKcxz)
-                Spacer(Modifier.width(8.dp))
-                OptionChip("课程属性", data.kcsxs, kcsx, onKcsx)
-                Spacer(Modifier.width(8.dp))
-                OptionChip("显示方式", data.xsfs, xsfs, onXsfs)
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = kcmc,
-                    onValueChange = onKcmc,
-                    label = { Text("课程名称") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = {
-                        focusManager.clearFocus()
-                        onQuery()
-                    })
-                )
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = {
-                    focusManager.clearFocus()
-                    onQuery()
-                }, enabled = !loading) {
-                    Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("查询")
-                }
-            }
+        FilterChipsRow {
+            OptionChip("专业类型", data.zytypes, zytype, onZytype)
+            OptionChip("开课时间", data.terms, kksj, onKksj)
+            OptionChip("课程性质", data.kcxzs, kcxz, onKcxz)
+            OptionChip("课程属性", data.kcsxs, kcsx, onKcsx)
+            OptionChip("显示方式", data.xsfs, xsfs, onXsfs)
         }
+        FilterSearchBar(kcmc, onKcmc, "课程名称", !loading, onQuery)
 
-        if (error != null) {
-            Text(
-                error,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
-        }
+        QueryStateNotices(
+            error = error,
+            fromCache = vm.courseScoreFromCache,
+            loading = loading,
+            cachedHint = "当前显示本地缓存，点右上角刷新获取最新成绩",
+            loginExpired = vm.courseScoreLoginExpired,
+            onRelogin = { vm.requireLoginThen { vm.loadCourseScores(force = true) } }
+        )
 
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -219,14 +159,6 @@ private fun CourseScoreContent(
             items(data.rows.size) { i ->
                 val ref = data.refs.getOrNull(i) ?: CourseScoreRef()
                 ScoreCard(data.headers, data.rows[i], ref) { onDetail(i) }
-            }
-            if (vm.courseScoreFromCache) {
-                item {
-                    CaptionText(
-                        if (loading) "后台正在更新，当前显示本地缓存"
-                        else "当前显示本地缓存，点右上角刷新获取最新成绩"
-                    )
-                }
             }
         }
     }
@@ -243,38 +175,19 @@ private fun StatsBar(data: CourseScoreData) {
     )
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
         items.forEachIndexed { i, item ->
-            Card(
-                modifier = Modifier.width(150.dp).height(88.dp),
-                colors = CardDefaults.cardColors(containerColor = statContainer(i))
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(item.label, style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        item.stat.value.ifBlank { "—" },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (item.stat.rank.isNotBlank()) {
-                        Text(item.stat.rank, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
+            StatCard(
+                label = item.label,
+                value = item.stat.value.ifBlank { "—" },
+                rank = item.stat.rank,
+                index = i,
+                modifier = Modifier.width(150.dp).height(88.dp)
+            )
             if (i < items.lastIndex) Spacer(Modifier.width(8.dp))
         }
     }
 }
 
 private data class StatItem(val label: String, val stat: CourseScoreStat)
-
-/** 统计卡配色，跟随 MD3 角色色。 */
-@Composable
-private fun statContainer(index: Int): Color = when (index) {
-    0 -> MaterialTheme.colorScheme.primaryContainer
-    1 -> MaterialTheme.colorScheme.secondaryContainer
-    2 -> MaterialTheme.colorScheme.tertiaryContainer
-    else -> MaterialTheme.colorScheme.surfaceVariant
-}
 
 /** 单条成绩卡片：突出课程名与成绩，其余字段以标签形式展示。 */
 @Composable
@@ -284,40 +197,20 @@ private fun ScoreCard(
     ref: CourseScoreRef,
     onClick: () -> Unit
 ) {
-    val nameIdx = headers.indexOf("课程名称")
-    val scoreIdx = headers.indexOf("成绩")
-    val name = row.getOrNull(nameIdx).orEmpty()
-    val score = row.getOrNull(scoreIdx).orEmpty()
-    Card(onClick = onClick, Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    name.ifBlank { "未命名课程" },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                if (score.isNotBlank()) {
-                    Text(score, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            for (i in headers.indices) {
-                if (i == nameIdx || i == scoreIdx) continue
-                val v = row.getOrNull(i).orEmpty()
-                if (v.isBlank()) continue
-                Row {
-                    CaptionText("${headers[i]}：")
-                    Text(v, style = MaterialTheme.typography.bodySmall)
-                }
-            }
+    CourseEntryCard(
+        headers = headers,
+        row = row,
+        nameHeader = "课程名称",
+        highlightHeader = "成绩",
+        onClick = onClick,
+        trailing = {
             if (ref.xs0101id.isNotBlank() || ref.jx0404id.isNotBlank()) {
                 TextButton(onClick = onClick, modifier = Modifier.padding(top = 4.dp)) {
                     Text("查看成绩详情")
                 }
             }
         }
-    }
+    )
 }
 
 /** 成绩详情弹窗：内嵌只读 WebView 抓取 pscj_list.do 分项成绩。 */

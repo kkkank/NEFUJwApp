@@ -34,14 +34,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 
-/** 考试页自动加载标志，进程内一次。 */
-private var examScreenAutoRefreshDone = false
-/** 成绩页自动加载标志，进程内一次。 */
-private var gradeAutoRefreshTriggered = false
-/** 课程成绩页自动加载标志，进程内一次。 */
-private var courseScoreAutoRefreshDone = false
-/** 培养方案页自动加载标志，进程内一次。 */
-private var trainingPlanAutoRefreshDone = false
+/** 各页面进程内首次自动刷新的完成标记。 */
+private val autoRefreshDoneKeys = mutableSetOf<String>()
 
 /** 登录态确认结果的可复用时长，避免进入工具页时重复网络检查。 */
 private const val LOGIN_CACHE_MS = 10 * 60 * 1000L
@@ -49,23 +43,24 @@ private const val LOGIN_CACHE_MS = 10 * 60 * 1000L
 /** 表格解析结果：表头与数据行。 */
 private data class JsonTable(val headers: List<String>, val rows: List<List<String>>)
 
-/** 解析下拉选项数组 [{v,t}]。 */
+/** 解析下拉选项数组 [{v,t}]，忽略空值项。 */
 private fun optTermOptions(root: JSONObject, key: String): List<TermOption> {
     val arr = root.optJSONArray(key) ?: return emptyList()
-    return (0 until arr.length()).map {
-        val o = arr.getJSONObject(it)
+    return (0 until arr.length()).mapNotNull { i ->
+        val o = arr.optJSONObject(i) ?: return@mapNotNull null
         TermOption(o.optString("v"), o.optString("t"))
     }.filter { it.value.isNotBlank() }
 }
 
+/** 解析表头与二维数据行，非数组元素与缺失值按空值处理。 */
 private fun optTable(root: JSONObject): JsonTable {
     val headersArr = root.optJSONArray("headers") ?: JSONArray()
     val rowsArr = root.optJSONArray("rows") ?: JSONArray()
     return JsonTable(
-        headers = (0 until headersArr.length()).map { headersArr.getString(it) },
-        rows = (0 until rowsArr.length()).map { r ->
-            val arr = rowsArr.getJSONArray(r)
-            (0 until arr.length()).map { arr.getString(it) }
+        headers = (0 until headersArr.length()).map { headersArr.optString(it) },
+        rows = (0 until rowsArr.length()).mapNotNull { r ->
+            val arr = rowsArr.optJSONArray(r) ?: return@mapNotNull null
+            (0 until arr.length()).map { arr.optString(it) }
         }
     )
 }
@@ -539,22 +534,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 进程内首次进入考试页时调用：两项数据均有本地缓存则不联网，
-     * 否则仅对缺失项发起加载。断网时保持未完成，下次进入可重试。
+     * 进程内首次进入页面：先载入缓存，有网时校验登录并后台静默刷新。
+     * 断网不标记完成，下次进入可重试。
      */
-    fun autoRefreshExamScreenOnce() {
-        if (examScreenAutoRefreshDone) return
-        val examCached = initExam()
-        val gradeCached = initGrade()
-        if (examCached && gradeCached) {
-            examScreenAutoRefreshDone = true
-            return
-        }
+    private fun autoRefreshOnce(key: String, initCache: () -> Unit, loadSilently: () -> Unit) {
+        if (key in autoRefreshDoneKeys) return
+        initCache()
         if (!isNetworkAvailable()) return
-        examScreenAutoRefreshDone = true
-        requireLoginThen {
-            if (!examCached) loadExams(examTerm.ifBlank { null }, examCategory.ifBlank { null })
-            if (!gradeCached) loadGrades(gradeTerm.ifBlank { null }, gradeKind.ifBlank { null })
+        autoRefreshDoneKeys += key
+        requireLoginThen { loadSilently() }
+    }
+
+    /** 进程内首次进入考试页：后台静默刷新考试安排，个人成绩由成绩标签独立刷新。 */
+    fun autoRefreshExamScreenOnce() {
+        autoRefreshOnce("exam", { initExam(); initGrade() }) {
+            loadExams(examTerm.ifBlank { null }, examCategory.ifBlank { null }, silent = true)
         }
     }
 
@@ -604,11 +598,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return action
     }
 
-    /** 考试数据获取：触发页面自身查询后，解析渲染完成的表格 DOM。 */
-    fun loadExams(term: String? = null, category: String? = null, retryOnTimeout: Boolean = true) {
+    /** 考试数据获取：触发页面自身查询后解析分页表格 DOM；silent 在失败时保留已有数据与错误。 */
+    fun loadExams(
+        term: String? = null,
+        category: String? = null,
+        retryOnTimeout: Boolean = true,
+        silent: Boolean = false
+    ) {
         val seq = ++examLoadSeq
         examLoading = true
-        examError = null
+        if (!silent) examError = null
         examLoginExpired = false
         val url = WebLoader.BASE_URL + "/jsxsd/xsks/xsksap_query"
         WebLoader.fetchJson(
@@ -616,9 +615,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             url,
             ParseScripts.examTriggerJs(term, category),
             postJs = ParseScripts.EXAM_COLLECT_JS,
-            postDelayMs = 2800,
+            postDelayMs = 9000,
             timeoutMs = 20000,
-            readyJs = ParseScripts.RENDER_READY_JS
+            readyJs = ParseScripts.PAGINATION_READY_JS
         ) { json ->
             if (seq != examLoadSeq) return@fetchJson
             if (json == null && retryOnTimeout) {
@@ -639,7 +638,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             if (exam == null) examError = "登录会话已失效，请点刷新重新登录"
                         }
                         data.error.isNotBlank() -> {
-                            examError = "考试数据获取失败：${data.error}"
+                            if (!silent || exam == null) examError = "考试数据获取失败：${data.error}"
                         }
                         data.rows.isEmpty() -> {
                             if (exam == null) {
@@ -659,7 +658,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 .onFailure {
                     examLoading = false
-                    examError = "考试安排解析失败：${it.message}"
+                    if (!silent || exam == null) examError = "考试安排解析失败：${it.message}"
                 }
         }
     }
@@ -680,11 +679,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- 个人成绩（考试页内的第二标签） ----------
-    /** 进程内首次进入成绩页时调用：命中缓存则先展示并联网刷新。 */
+    /** 进程内首次进入成绩标签时后台静默刷新。 */
     fun autoRefreshGradeOnce() {
-        if (gradeAutoRefreshTriggered) return
-        gradeAutoRefreshTriggered = true
-        if (initGrade()) openGrade()
+        autoRefreshOnce("grade", ::initGrade) {
+            loadGrades(gradeTerm.ifBlank { null }, gradeKind.ifBlank { null }, silent = true)
+        }
     }
 
     /** 从缓存初始化成绩展示，返回是否命中。 */
@@ -704,36 +703,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return ok
     }
 
-    /** 打开成绩页：先展示缓存，有网且登录有效时刷新。 */
-    fun openGrade() {
-        val hasCache = initGrade()
-        gradeFromCache = hasCache
-        if (!isNetworkAvailable()) {
-            gradeLoginExpired = false
-            return
-        }
-        WebLoader.checkLoggedIn(getApplication()) { ok ->
-            when (ok) {
-                true -> {
-                    gradeLoginExpired = false
-                    loadGrades(gradeTerm.ifBlank { null }, gradeKind.ifBlank { null })
-                }
-                false -> {
-                    if (AppSettings.canAutoLogin()) {
-                        sessionExpired = true
-                    } else {
-                        gradeLoginExpired = true
-                    }
-                }
-                null -> gradeLoginExpired = false
-            }
-        }
-    }
-
-    /** 抓取成绩列表及详情 id；分数需另行抓取详情页。 */
-    fun loadGrades(term: String? = null, kind: String? = null) {
+    /** 抓取分页成绩列表及详情 id；silent 在失败时保留已有数据与错误。 */
+    fun loadGrades(term: String? = null, kind: String? = null, silent: Boolean = false) {
         gradeLoading = true
-        gradeError = null
+        if (!silent) gradeError = null
         gradeLoginExpired = false
         val url = WebLoader.BASE_URL + "/jsxsd/kscj/xsgccj_query"
         WebLoader.fetchJson(
@@ -741,8 +714,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             url,
             ParseScripts.gradeTriggerJs(term, kind),
             postJs = ParseScripts.GRADE_LIST_JS,
-            postDelayMs = 3500,
-            readyJs = ParseScripts.RENDER_READY_JS
+            postDelayMs = 8000,
+            readyJs = ParseScripts.PAGINATION_READY_JS
         ) { json ->
             gradeLoading = false
             if (json == null) {
@@ -762,7 +735,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val selTerm = root.optString("selectedTerm")
                     val selKind = root.optString("selectedKind")
                     if (items.length() == 0) {
-                        gradeError = "当前条件下暂无成绩记录"
+                        if (!silent || grade == null) gradeError = "当前条件下暂无成绩记录"
                         return@onSuccess
                     }
 
@@ -798,61 +771,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     gradeError = null
                 }
                 .onFailure {
-                    gradeError = "成绩解析失败：${it.message}"
+                    if (!silent || grade == null) gradeError = "成绩解析失败：${it.message}"
                 }
         }
     }
 
-    /**
-     * 课程成绩查询：加载 cjcx_frm 全量数据，筛选在原生端本地进行。
-     * 先展示缓存，联网成功后覆盖；会话失效仅标记，不打断已有数据。
-     */
     /** 从缓存初始化课程成绩，返回是否命中。 */
     fun initCourseScore(): Boolean {
         if (courseScore != null) return true
-        val cached = parseCourseScoreCache() ?: return false
+        val raw = prefs().getString("course_score_cache", null) ?: return false
+        val cached = runCatching { parseCourseScore(raw) }.getOrNull() ?: return false
+        if (cached.isLogin) return false
         courseScore = cached
         courseScoreFromCache = true
         return true
     }
 
     /**
-     * 进程内首次进入课程成绩页：先展示缓存，总有网时在后台静默刷新。
+     * 进程内首次进入课程成绩页：先展示缓存，有网时在后台静默刷新。
      * 断网时保持未完成，下次进入可重试。
      */
     fun autoRefreshCourseScoreOnce() {
-        if (courseScoreAutoRefreshDone) return
-        courseScoreAutoRefreshDone = true
-        initCourseScore()
-        if (!isNetworkAvailable()) return
-        requireLoginThen { loadCourseScores(silent = true) }
+        autoRefreshOnce("courseScore", ::initCourseScore) {
+            loadCourseScores(silent = true)
+        }
     }
 
-    /** silent=true 时不遮挡已有缓存，失败也不覆盖当前数据。 */
+    /** silent=true 时失败不清空已有数据，loading 仅用于展示后台更新状态。 */
     fun loadCourseScores(force: Boolean = false, silent: Boolean = false) {
         val seq = ++courseScoreSeq
-        val hasData = courseScore != null
-        if (!silent || !hasData) courseScoreLoading = true
+        courseScoreLoading = true
         if (!silent) courseScoreError = null
         courseScoreLoginExpired = false
         if (!force && !isNetworkAvailable()) {
             courseScoreLoading = false
             return
         }
-        val url = WebLoader.BASE_URL + "/jsxsd/kscj/cjcx_frm"
-        WebLoader.fetchJson(
-            getApplication(),
-            url,
-            ParseScripts.courseScoreTriggerJs(courseScoreFilters),
-            postJs = ParseScripts.COURSE_SCORE_LIST_JS,
-            postDelayMs = 4500,
-            readyJs = ParseScripts.COURSE_SCORE_READY_JS
-        ) { json ->
-            if (seq != courseScoreSeq) return@fetchJson
+        fetchCourseScores(courseScoreFilters) { json ->
+            if (seq != courseScoreSeq) return@fetchCourseScores
             courseScoreLoading = false
             if (json == null) {
                 if (courseScore == null) courseScoreError = "加载失败，请检查网络后重试"
-                return@fetchJson
+                return@fetchCourseScores
             }
             runCatching { parseCourseScore(json) }
                 .onSuccess { data ->
@@ -890,20 +850,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             courseScoreError = "无网络连接，筛选未生效"
             return
         }
-        val url = WebLoader.BASE_URL + "/jsxsd/kscj/cjcx_frm"
-        WebLoader.fetchJson(
-            getApplication(),
-            url,
-            ParseScripts.courseScoreTriggerJs(filters),
-            postJs = ParseScripts.COURSE_SCORE_LIST_JS,
-            postDelayMs = 4500,
-            readyJs = ParseScripts.COURSE_SCORE_FILTER_READY_JS
-        ) { json ->
-            if (seq != courseScoreSeq) return@fetchJson
+        fetchCourseScores(filters) { json ->
+            if (seq != courseScoreSeq) return@fetchCourseScores
             courseScoreLoading = false
             if (json == null) {
                 courseScoreError = "筛选失败，请重试"
-                return@fetchJson
+                return@fetchCourseScores
             }
             runCatching { parseCourseScore(json) }
                 .onSuccess { data ->
@@ -919,21 +871,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 读取课程成绩缓存；无缓存或解析失败返回 null。 */
-    private fun parseCourseScoreCache(): CourseScoreData? {
-        val json = prefs().getString("course_score_cache", null) ?: return null
-        return runCatching { parseCourseScore(json) }.getOrNull()
+    /** 按筛选条件请求课程成绩页，返回分页采集结果。 */
+    private fun fetchCourseScores(filters: CourseScoreFilters, onResult: (String?) -> Unit) {
+        WebLoader.fetchJson(
+            getApplication(),
+            WebLoader.BASE_URL + "/jsxsd/kscj/cjcx_frm",
+            ParseScripts.courseScoreTriggerJs(filters),
+            postJs = ParseScripts.COURSE_SCORE_LIST_JS,
+            postDelayMs = 9000,
+            readyJs = ParseScripts.PAGINATION_READY_JS,
+            onResult = onResult
+        )
     }
 
     /** 解析 COURSE_SCORE_LIST_JS 的结果 JSON。 */
     private fun parseCourseScore(json: String): CourseScoreData {
         val root = JSONObject(json)
-        fun opts(key: String) = root.optJSONArray(key)?.let { arr ->
-            (0 until arr.length()).mapNotNull { i ->
-                val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                TermOption(o.optString("v"), o.optString("t"))
-            }
-        } ?: emptyList()
+        val table = optTable(root)
         val statsRoot = root.optJSONObject("stats")
         fun stat(key: String) = CourseScoreStat(statsRoot?.optString(key) ?: "")
         val stats = CourseScoreStats(
@@ -942,16 +896,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             bxjqpjf = CourseScoreStat(statsRoot?.optString("bxjqpjf") ?: "", statsRoot?.optString("bxjqpjfpm") ?: ""),
             sspjf = stat("sspjf")
         )
-        val headers = root.optJSONArray("headers")?.let { arr ->
-            (0 until arr.length()).map { arr.optString(it) }
-        } ?: emptyList()
-        val rows = mutableListOf<List<String>>()
-        root.optJSONArray("rows")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val r = arr.optJSONArray(i) ?: continue
-                rows.add((0 until r.length()).map { r.optString(it) })
-            }
-        }
         val refs = mutableListOf<CourseScoreRef>()
         root.optJSONArray("refs")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -963,8 +907,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         return CourseScoreData(
-            zytypes = opts("zytypes"), terms = opts("terms"), kcxzs = opts("kcxzs"),
-            kcsxs = opts("kcsxs"), xsfs = opts("xsfs"), headers = headers, rows = rows,
+            zytypes = optTermOptions(root, "zytypes"), terms = optTermOptions(root, "terms"),
+            kcxzs = optTermOptions(root, "kcxzs"), kcsxs = optTermOptions(root, "kcsxs"),
+            xsfs = optTermOptions(root, "xsfs"), headers = table.headers, rows = table.rows,
             refs = refs, stats = stats,
             error = root.optString("error"), isLogin = root.optBoolean("isLogin")
         )
@@ -983,26 +928,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 进程内首次进入培养方案页：先展示缓存，总有网时在后台静默刷新。
+     * 进程内首次进入培养方案页：先展示缓存，有网时在后台静默刷新。
      * 断网时保持未完成，下次进入可重试。
      */
     fun autoRefreshTrainingPlanOnce() {
-        if (trainingPlanAutoRefreshDone) return
-        trainingPlanAutoRefreshDone = true
-        initTrainingPlan()
-        if (!isNetworkAvailable()) return
-        requireLoginThen { loadTrainingPlan(silent = true) }
+        autoRefreshOnce("trainingPlan", ::initTrainingPlan) {
+            loadTrainingPlan(silent = true)
+        }
     }
 
-    /** 加载培养方案；force 表示忽略网络状态强制请求，silent 不遮挡已有缓存。 */
+    /** 加载分页培养方案；force 忽略网络状态强制请求，silent 在失败时保留已有数据与错误。 */
     fun loadTrainingPlan(
         force: Boolean = false,
         filters: TrainingPlanFilters = trainingPlanFilters,
         silent: Boolean = false
     ) {
         val seq = ++trainingPlanSeq
-        val hasData = trainingPlan != null
-        if (!silent || !hasData) trainingPlanLoading = true
+        trainingPlanLoading = true
         if (!silent) trainingPlanError = null
         trainingPlanLoginExpired = false
         if (!force && !isNetworkAvailable()) {
@@ -1015,8 +957,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             url,
             ParseScripts.trainingPlanInitJs(filters),
             postJs = ParseScripts.TRAINING_PLAN_COLLECT_JS,
-            postDelayMs = 5000,
-            readyJs = ParseScripts.TRAINING_PLAN_READY_JS
+            postDelayMs = 9000,
+            readyJs = ParseScripts.PAGINATION_READY_JS
         ) { json ->
             if (seq != trainingPlanSeq) return@fetchJson
             trainingPlanLoading = false
@@ -1056,24 +998,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun parseTrainingPlan(json: String): TrainingPlanData {
         val root = JSONObject(json)
-        fun opts(key: String) = root.optJSONArray(key)?.let { arr ->
-            (0 until arr.length()).mapNotNull { i ->
-                val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                TermOption(o.optString("v"), o.optString("t"))
-            }
-        } ?: emptyList()
-        val headers = root.optJSONArray("headers")?.let { arr ->
-            (0 until arr.length()).map { arr.optString(it) }
-        } ?: emptyList()
-        val rows = mutableListOf<List<String>>()
-        root.optJSONArray("rows")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val r = arr.optJSONArray(i) ?: continue
-                rows.add((0 until r.length()).map { r.optString(it) })
-            }
-        }
+        val table = optTable(root)
         return TrainingPlanData(
-            terms = opts("terms"), headers = headers, rows = rows,
+            terms = optTermOptions(root, "terms"), headers = table.headers, rows = table.rows,
             totalCredits = root.optDouble("totalCredits", 0.0),
             totalHours = root.optInt("totalHours", 0),
             error = root.optString("error"), isLogin = root.optBoolean("isLogin")
@@ -1129,16 +1056,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val total = root.optString("total")
             val note = root.optString("note")
             sb.append("<div style=\"background:$titleBg;color:$titleColor;padding:10px 12px;border-radius:8px;font-weight:bold;margin-bottom:10px;\">成绩明细</div>")
+            fun appendRow(text: String) {
+                sb.append("<div style=\"padding:11px 12px;border-bottom:1px solid $divider;font-size:15px;\">")
+                    .append(esc(text)).append("</div>")
+            }
             for (i in 0 until items.length()) {
                 val t = items.optString(i)
                 if (t.isBlank()) continue
-                sb.append("<div style=\"padding:11px 12px;border-bottom:1px solid $divider;font-size:15px;\">")
-                    .append(esc(t)).append("</div>")
+                appendRow(t)
             }
-            if (total.isNotBlank()) {
-                sb.append("<div style=\"padding:11px 12px;border-bottom:1px solid $divider;font-size:15px;\">")
-                    .append(esc(total)).append("</div>")
-            }
+            if (total.isNotBlank()) appendRow(total)
             if (note.isNotBlank()) {
                 sb.append("<div style=\"padding:12px;color:$noteColor;font-size:13px;line-height:1.5;\">")
                     .append(esc(note)).append("</div>")

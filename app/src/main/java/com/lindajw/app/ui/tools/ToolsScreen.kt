@@ -57,12 +57,13 @@ import com.lindajw.app.data.UserScriptStore
 import com.lindajw.app.data.WebLoader
 import com.lindajw.app.ui.settings.SettingsScreen
 
-/** 工具条目：教务系统功能页面路径。 */
+/** 工具条目：教务系统功能页面路径；requiresLogin 为 false 时允许离线进入缓存页。 */
 data class Tool(
     val title: String,
     val desc: String,
     val path: String,
-    val icon: ImageVector
+    val icon: ImageVector,
+    val requiresLogin: Boolean = true
 )
 
 /** 网页版教务主页：完整桌面站点，沿用 WebView Cookie。 */
@@ -75,8 +76,8 @@ private const val TRAINING_PLAN_PATH = "/jsxsd/pyfa/pyfa_query"
 
 private val TOOLS = listOf(
     Tool("网页版教务系统", "在应用内访问完整教务系统", FULL_WEB_HOME_PATH, Icons.Filled.Home),
-    Tool("课程成绩查询", "按课程筛选成绩与绩点", COURSE_SCORE_PATH, Icons.Filled.Star),
-    Tool("培养方案", "查看专业培养方案", TRAINING_PLAN_PATH, Icons.AutoMirrored.Filled.List),
+    Tool("课程成绩查询", "按课程筛选成绩与绩点", COURSE_SCORE_PATH, Icons.Filled.Star, requiresLogin = false),
+    Tool("培养方案", "查看专业培养方案", TRAINING_PLAN_PATH, Icons.AutoMirrored.Filled.List, requiresLogin = false),
     Tool("学生选课中心", "查看选课轮次并进入选课", "/jsxsd/xsxk/xklc_list", Icons.Filled.Create),
     Tool("教室使用情况", "教师教室借用查询", "/jsxsd/kbxx/jsjy_query", Icons.Filled.Place),
     Tool("应用设置", "自动登录与主题色", "", Icons.Filled.Settings)
@@ -114,8 +115,9 @@ fun ToolsScreen(
             if (tool.path.isBlank()) {
                 onSettingsChange(true)
             } else {
-                // 进入网页功能前先确认登录态，未登录则登录后重放打开动作
-                vm.requireLoginThen { onToolChange(tool) }
+                // 原生缓存页允许离线进入，网页功能需先确认登录态并在登录后重放打开动作
+                if (tool.requiresLogin) vm.requireLoginThen { onToolChange(tool) }
+                else onToolChange(tool)
             }
         })
     }
