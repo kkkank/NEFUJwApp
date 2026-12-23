@@ -495,7 +495,7 @@ footer a{color:var(--md-primary);font-weight:500}
     <div class="wrap hero-grid">
       <div class="hero-copy">
         <img src="app-icon.png" alt="林大教务应用图标" class="hero-app-icon">
-        <span class="chip-assist"><span class="dot"></span>v2.3 · 非官方开源客户端</span>
+        <span class="chip-assist"><span class="dot"></span>v2.4 · 非官方开源客户端</span>
         <h1>林大教务<br><span class="accent">NEFUJwApp</span></h1>
         <p class="lead">面向东北林业大学教务系统的 Android 客户端。课表、考试、成绩一屏掌握，离线缓存优先，配合桌面小组件随时查看临近课程。</p>
         <div class="hero-actions">
@@ -572,9 +572,17 @@ footer a{color:var(--md-primary);font-weight:500}
     <div class="wrap">
       <div class="sec-head">
         <h2 class="headline-large">更新记录</h2>
-        <p class="body-medium">v2.3 隐藏设置页底部导航栏；以下为各版本的用户可见改动。</p>
+        <p class="body-medium">v2.4 完善多页数据采集与四页统一的缓存刷新机制；以下为各版本的用户可见改动。</p>
       </div>
       <div class="changelog-list">
+        <div class="notice">
+          <h3 class="title-large">v2.4</h3>
+          <ul>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>考试安排、个人成绩、课程成绩查询与培养方案统一支持教务表单多页数据采集，避免条目只加载首页。</li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>四个原生页面统一缓存优先与后台静默刷新：有缓存时立即展示并后台更新，刷新失败不清空缓存；无网络或登录失效时仍可进入查看缓存。</li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>统一筛选栏、统计卡、课程卡片及缓存/更新/登录失效提示，课程成绩查询与培养方案新增重新登录入口，首次进入逻辑与其他页面一致。</li>
+          </ul>
+        </div>
         <div class="notice">
           <h3 class="title-large">v2.3</h3>
           <ul>
@@ -652,7 +660,7 @@ footer a{color:var(--md-primary);font-weight:500}
     <div class="wrap">
       <div class="download-card">
         <h2 class="headline-large">开始使用</h2>
-        <p class="ver">当前版本 <code>v2.3</code> · Android 8.0（API 26）及以上 · 目标 API 36</p>
+        <p class="ver">当前版本 <code>v2.4</code> · Android 8.0（API 26）及以上 · 目标 API 36</p>
         <div class="actions">
           <a class="btn btn-filled" href="https://github.com/kkkank/NEFUJwApp/releases/latest">下载 APK</a>
           <a class="btn btn-outlined" href="https://github.com/kkkank/NEFUJwApp/releases">全部版本</a>
