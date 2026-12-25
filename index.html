@@ -495,7 +495,7 @@ footer a{color:var(--md-primary);font-weight:500}
     <div class="wrap hero-grid">
       <div class="hero-copy">
         <img src="app-icon.png" alt="林大教务应用图标" class="hero-app-icon">
-        <span class="chip-assist"><span class="dot"></span>v2.5.1 · 非官方开源客户端</span>
+        <span class="chip-assist"><span class="dot"></span>v2.5.2 · 非官方开源客户端</span>
         <h1>林大教务<br><span class="accent">NEFUJwApp</span></h1>
         <p class="lead">面向东北林业大学教务系统的 Android 客户端。课表、考试、成绩与选课辅助一屏掌握，离线缓存优先，配合桌面小组件随时查看临近课程。</p>
         <div class="hero-actions">
@@ -582,9 +582,15 @@ footer a{color:var(--md-primary);font-weight:500}
     <div class="wrap">
       <div class="sec-head">
         <h2 class="headline-large">更新记录</h2>
-        <p class="body-medium">v2.5.1 适配 Android 13+ 主题图标；以下为各版本的用户可见改动。</p>
+        <p class="body-medium">v2.5.2 修复切换学期后的课表日期；以下为各版本的用户可见改动。</p>
       </div>
       <div class="changelog-list">
+        <div class="notice">
+          <h3 class="title-large">v2.5.2</h3>
+          <ul>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>修复切换学期后课表起始日期不正确：第一学期以 8 月 31 日、第二学期以次年 3 月 1 日为准，并回退到所在周的周一；起始日非周一时，第 1 周包含开学前日期，日期与星期列一一对应。</li>
+          </ul>
+        </div>
         <div class="notice">
           <h3 class="title-large">v2.5.1</h3>
           <ul>
@@ -692,7 +698,7 @@ footer a{color:var(--md-primary);font-weight:500}
     <div class="wrap">
       <div class="download-card">
         <h2 class="headline-large">开始使用</h2>
-        <p class="ver">当前版本 <code>v2.5.1</code> · Android 8.0（API 26）及以上 · 目标 API 36</p>
+        <p class="ver">当前版本 <code>v2.5.2</code> · Android 8.0（API 26）及以上 · 目标 API 36</p>
         <div class="actions">
           <a class="btn btn-filled" href="https://github.com/kkkank/NEFUJwApp/releases/latest">下载 APK</a>
           <a class="btn btn-outlined" href="https://github.com/kkkank/NEFUJwApp/releases">全部版本</a>
