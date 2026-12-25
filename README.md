@@ -4,7 +4,7 @@
 
 # NEFUJwApp（林大教务）
 
-面向东北林业大学教务系统（`jwxt.nefu.edu.cn`）的 Android 客户端。以 Jetpack Compose 构建界面，通过 WebView 读取教务页面数据并缓存到本地，提供课表、考试与成绩的快捷访问，以及桌面小组件。
+面向东北林业大学教务系统（`jwxt.nefu.edu.cn`）的 Android 客户端。以 Jetpack Compose 构建界面，通过 WebView 读取教务页面数据并缓存到本地，提供课表、考试、成绩与选课辅助的快捷访问，以及桌面小组件。
 
 官网：<https://kkkank.github.io/NEFUJwApp/>
 
