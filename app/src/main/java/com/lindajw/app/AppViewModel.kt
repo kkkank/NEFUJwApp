@@ -87,9 +87,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var realWeek by mutableStateOf(1)
         private set
 
-    /** 学期首周周一的 epochDay。 */
+    /** 当前展示学期的首周周一 epochDay；切换学期时随所选学期更新。 */
     var weekAnchorEpoch by mutableStateOf(0L)
         private set
+    /** 主页当前学期的首周周一 epochDay，由服务器周次推算。 */
+    private var currentTermAnchorEpoch = 0L
     var timetableExporting by mutableStateOf(false)
         private set
     var sessionExpired by mutableStateOf(false)
@@ -215,6 +217,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         timetable = data
                         ttTerm = data.selectedTerm
                         ttCampus = data.selectedCampus
+                        applyTermAnchor(data.selectedTerm)
                         prefs().edit().putString("tt_cache", json).apply()
                         refreshEffectiveCourses()
                         ttLoading = false
@@ -227,7 +230,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 解析主页周次推算学期首周周一；失败时回退本地缓存锚点。 */
+    /** 解析主页周次推算当前学期首周周一；失败时回退本地缓存锚点。 */
     private fun resolveWeekAnchor(weekJson: String?) {
         val todayEpoch = LocalDate.now().toEpochDay()
         // epochDay 0 = 1970-01-01（周四），(epochDay+3)%7 = 距本周一的天数
@@ -236,7 +239,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { JSONObject(weekJson ?: "{}") }
             .onSuccess { week = it.optInt("week", 0) }
         if (week in 1..30) {
-            weekAnchorEpoch = thisMonday - (week - 1) * 7L
+            currentTermAnchorEpoch = thisMonday - (week - 1) * 7L
             prefs().edit().putString("tt_week_anchor", "${week},${thisMonday}").apply()
         } else {
             val raw = prefs().getString("tt_week_anchor", null)
@@ -245,13 +248,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val w = p.getOrNull(0)?.toIntOrNull() ?: 0
                 val monday = p.getOrNull(1)?.toLongOrNull() ?: 0L
                 if (w in 1..30 && monday > 0) {
-                    weekAnchorEpoch = monday - (w - 1) * 7L
+                    currentTermAnchorEpoch = monday - (w - 1) * 7L
                 }
             }
         }
-        if (weekAnchorEpoch > 0) {
-            realWeek = ((((todayEpoch - weekAnchorEpoch) / 7) + 1).toInt()).coerceIn(1, 30)
+        weekAnchorEpoch = currentTermAnchorEpoch
+        if (currentTermAnchorEpoch > 0) {
+            realWeek = ((((todayEpoch - currentTermAnchorEpoch) / 7) + 1).toInt()).coerceIn(1, 30)
         }
+    }
+
+    /** 按所选学期设定展示周次的日期锚点。 */
+    private fun applyTermAnchor(term: String) {
+        weekAnchorEpoch = anchorForTerm(term)
+    }
+
+    /**
+     * 所选学期首周周一，按惯例固定：第一学期取学年起始年 8 月 31 日、第二学期取次年 3 月 1 日，
+     * 再回退到该日期所在周的周一，使第 1 周表格包含开学前的日期并凑满完整七天。
+     * 学期文本无法解析时回退主页周次推算的锚点。
+     */
+    private fun anchorForTerm(term: String): Long {
+        val (startYear, semester) = parseTerm(term) ?: return currentTermAnchorEpoch
+        val start = if (semester == 1) LocalDate.of(startYear, 8, 31)
+        else LocalDate.of(startYear + 1, 3, 1)
+        return start.minusDays((start.dayOfWeek.value - 1).toLong()).toEpochDay()
+    }
+
+    /** 学期文本解析为 (学年起始年, 1/2 学期)，支持 "2026-2027-2" 与 "2026-2027学年第二学期"；无法解析返回 null。 */
+    private fun parseTerm(term: String): Pair<Int, Int>? {
+        val t = term.trim()
+        if (t.isEmpty()) return null
+        val m = Regex("(20\\d{2})\\s*-\\s*20\\d{2}\\s*[-—/]?\\s*([12])(?!\\d)").find(t)
+        if (m != null) return m.groupValues[1].toInt() to m.groupValues[2].toInt()
+        val cn = Regex("(20\\d{2})\\s*-\\s*20\\d{2}.*?第\\s*([一二])\\s*学期").find(t)
+        if (cn != null) return cn.groupValues[1].toInt() to if (cn.groupValues[2] == "一") 1 else 2
+        return null
     }
 
     /** 本地是否有可用课表缓存。 */
@@ -299,6 +331,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 timetable = data
                 ttTerm = data.selectedTerm
                 ttCampus = data.selectedCampus
+                applyTermAnchor(data.selectedTerm)
                 refreshEffectiveCourses()
                 return
             }
