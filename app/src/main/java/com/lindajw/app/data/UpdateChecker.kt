@@ -14,6 +14,7 @@ data class UpdateInfo(val version: String, val url: String, val notes: String)
 /** GitHub Release 更新检测：后台请求最新版本，回调主线程。 */
 object UpdateChecker {
     const val REPO_URL = "https://github.com/kkkank/NEFUJwApp"
+    const val SITE_URL = "https://kkkank.github.io/NEFUJwApp/"
     const val RELEASES_URL = "https://github.com/kkkank/NEFUJwApp/releases"
     private const val API = "https://api.github.com/repos/kkkank/NEFUJwApp/releases/latest"
     private val main = Handler(Looper.getMainLooper())

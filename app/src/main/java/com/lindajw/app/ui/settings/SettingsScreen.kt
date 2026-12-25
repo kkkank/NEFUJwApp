@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.lindajw.app.AppViewModel
 import com.lindajw.app.data.AppSettings
+import com.lindajw.app.data.GrabberSettings
 import com.lindajw.app.data.UpdateChecker
 import com.lindajw.app.ui.common.CaptionText
 import com.lindajw.app.ui.theme.AppPalettes
@@ -64,6 +65,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onLoginRequest: () -> U
     BackHandler(enabled = true) { onBack() }
     val context = LocalContext.current
     var pendingReset by remember { mutableStateOf(false) }
+    var pendingGrabberAgree by remember { mutableStateOf(false) }
     fun selectTheme(key: String) {
         AppSettings.setThemeKey(key)
         TodayWidgetProvider.refresh(context)
@@ -174,6 +176,34 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onLoginRequest: () -> U
                 }
             }
 
+            SectionTitle("选课辅助")
+            Card(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("抢课助手", style = MaterialTheme.typography.bodyLarge)
+                            CaptionText("默认关闭，开启需同意免责声明")
+                        }
+                        Switch(
+                            checked = GrabberSettings.enabled.value,
+                            onCheckedChange = { checked ->
+                                if (checked) {
+                                    pendingGrabberAgree = true
+                                } else {
+                                    GrabberSettings.setEnabled(false)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
             SectionTitle("主题色")
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(8.dp)) {
@@ -240,6 +270,18 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onLoginRequest: () -> U
                     CaptionText("当前版本：${UpdateChecker.currentVersion(context)}")
                     CaptionText("技术路径：通过 WebView 加载教务系统页面并解析 DOM，数据来自页面本身呈现")
                     CaptionText("本项目为第三方个人开发，与学校及教务系统官方无关，仅供学习交流")
+                    Text(
+                        "官网地址：${UpdateChecker.SITE_URL}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(UpdateChecker.SITE_URL))
+                                )
+                            }
+                        }
+                    )
                     TextButton(
                         onClick = {
                             runCatching {
@@ -254,6 +296,30 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onLoginRequest: () -> U
                 }
             }
         }
+    }
+    if (pendingGrabberAgree) {
+        AlertDialog(
+            onDismissRequest = { pendingGrabberAgree = false },
+            title = { Text("抢课助手免责声明") },
+            text = {
+                Text(
+                    "此部分涉及教务接口调用，仅用于技术学习与交流，请勿用于正式选课环节；" +
+                        "由此造成的一切后果由使用者本人自行承担，与开发者及本应用无关，并请遵守所在学校教务系统的使用规定。\n\n" +
+                        "同意后才会开启功能入口，可随时在设置中关闭。"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        GrabberSettings.setEnabled(true)
+                        pendingGrabberAgree = false
+                    }
+                ) { Text("同意并开启") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingGrabberAgree = false }) { Text("不同意") }
+            }
+        )
     }
     if (pendingReset) {
         AlertDialog(

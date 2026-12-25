@@ -37,6 +37,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +45,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.zIndex
@@ -53,9 +57,37 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lindajw.app.AppViewModel
 import com.lindajw.app.data.AppSettings
+import com.lindajw.app.data.GrabberSettings
 import com.lindajw.app.data.UserScriptStore
 import com.lindajw.app.data.WebLoader
 import com.lindajw.app.ui.settings.SettingsScreen
+import org.json.JSONObject
+
+/** 抢课入口的单色闪电矢量，由 Icon 按 LocalContentColor 着色以匹配顶栏图标。 */
+internal val GrabberIcon: ImageVector = ImageVector.Builder(
+    name = "CourseGrabber",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f
+).apply {
+    path(fill = SolidColor(Color.Black)) {
+        moveTo(11f, 21f)
+        lineTo(10f, 21f)
+        lineTo(11f, 14f)
+        lineTo(7.5f, 14f)
+        curveTo(6.92f, 14f, 6.93f, 13.68f, 7.12f, 13.34f)
+        curveTo(7.31f, 13f, 7.17f, 13.26f, 7.19f, 13.22f)
+        curveTo(8.48f, 10.94f, 10.42f, 7.54f, 13f, 3f)
+        lineTo(14f, 3f)
+        lineTo(13f, 10f)
+        lineTo(16.5f, 10f)
+        curveTo(16.99f, 10f, 17.06f, 10.33f, 16.97f, 10.51f)
+        lineTo(16.9f, 10.66f)
+        curveTo(12.96f, 17.55f, 11f, 21f, 11f, 21f)
+        close()
+    }
+}.build()
 
 /** 工具条目：教务系统功能页面路径；requiresLogin 为 false 时允许离线进入缓存页。 */
 data class Tool(
@@ -73,12 +105,14 @@ private const val FULL_WEB_HOME_PATH = "/jsxsd/framework/xsMainV.htmlx"
 private const val COURSE_SCORE_PATH = "/jsxsd/kscj/cjcx_frm"
 /** 培养方案：已原生化。 */
 private const val TRAINING_PLAN_PATH = "/jsxsd/pyfa/pyfa_query"
+/** 学生选课中心：注入抢课引擎并提供原生控制面板入口。 */
+private const val SELECT_CENTER_PATH = "/jsxsd/xsxk/xklc_list"
 
 private val TOOLS = listOf(
     Tool("网页版教务系统", "在应用内访问完整教务系统", FULL_WEB_HOME_PATH, Icons.Filled.Home),
     Tool("课程成绩查询", "按课程筛选成绩与绩点", COURSE_SCORE_PATH, Icons.Filled.Star, requiresLogin = false),
     Tool("培养方案", "查看专业培养方案", TRAINING_PLAN_PATH, Icons.AutoMirrored.Filled.List, requiresLogin = false),
-    Tool("学生选课中心", "查看选课轮次并进入选课", "/jsxsd/xsxk/xklc_list", Icons.Filled.Create),
+    Tool("学生选课中心", "查看选课轮次并进入选课", SELECT_CENTER_PATH, Icons.Filled.Create),
     Tool("教室使用情况", "教师教室借用查询", "/jsxsd/kbxx/jsjy_query", Icons.Filled.Place),
     Tool("应用设置", "自动登录与主题色", "", Icons.Filled.Settings)
 )
@@ -314,6 +348,70 @@ private val KBXY_FIX_JS = """
 })()
 """.trimIndent()
 
+/**
+ * 选课页适配：统一 980px 布局视口并保留顶部折叠态，由内向外递归展开底部多层 iframe。
+ * 各选课标签共用第三层 iframe，切换时解除百分比高度链与内嵌滚动容器并按内容高度回填。
+ */
+private val SELECT_CLASS_FIX_JS = """
+(function(){
+  if (!document.querySelector('.select-class')) return;
+  var vm = document.querySelector('meta[name=viewport]');
+  if (vm && vm.getAttribute('content') !== 'width=980') vm.setAttribute('content', 'width=980');
+  var st = document.getElementById('__jw_xk_fix');
+  if (!st) { st = document.createElement('style'); st.id = '__jw_xk_fix'; }
+  st.textContent = ''
+    + '.select-class{display:flex!important;flex-direction:column!important;height:auto!important;min-height:0!important;overflow:visible!important;}'
+    + '.select-bottom{height:auto!important;min-height:0!important;}'
+    + '.select-bottom iframe{display:block!important;width:100%!important;border:0!important;}';
+  (document.head || document.documentElement).appendChild(st);
+  var f = document.getElementById('selectBottom');
+  if (!f) return;
+  // 解除教务 selectBottom.css 的百分比高度链，使各层文档高度由内容决定
+  var frameCss = 'html,body,.qz-body,.selectBottom,.layui-tab,.layui-tab-content,.item-xfyq.bottom1{height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;}';
+  function fitDoc(doc, depth){
+    if (!doc || !doc.body || depth > 3) return 0;
+    var ist = doc.getElementById('__jw_xk_frame_fix');
+    if (!ist) { ist = doc.createElement('style'); ist.id = '__jw_xk_frame_fix'; (doc.head||doc.documentElement).appendChild(ist); }
+    ist.textContent = frameCss;
+    var vh = doc.documentElement.clientHeight;
+    var els = doc.querySelectorAll('*');
+    for (var j = 0; j < els.length; j++) {
+      var e = els[j], tag = e.tagName;
+      if (tag === 'TABLE' || tag === 'TR' || tag === 'TD' || tag === 'TH' || tag === 'IMG' || tag === 'INPUT' || tag === 'BUTTON' || tag === 'SVG') continue;
+      var cs = doc.defaultView.getComputedStyle(e);
+      var eh = parseFloat(cs.height) || 0;
+      if (cs.overflowY === 'auto' || cs.overflowY === 'scroll' || (vh > 0 && (Math.abs(eh - vh) <= 4 || Math.abs(eh - (vh - 45)) <= 4 || Math.abs(eh - (vh - 40)) <= 4))) {
+        e.style.setProperty('height', 'auto', 'important');
+        e.style.setProperty('min-height', '0', 'important');
+        e.style.setProperty('max-height', 'none', 'important');
+        e.style.setProperty('overflow-y', 'visible', 'important');
+      }
+    }
+    var frames = doc.querySelectorAll('iframe');
+    for (var i = 0; i < frames.length; i++) {
+      var child = frames[i];
+      child.style.setProperty('height', '120px', 'important');
+      try {
+        var inner = fitDoc(child.contentDocument, depth + 1);
+        if (inner > 0) child.style.setProperty('height', Math.min(Math.max(inner, 120), 6000) + 'px', 'important');
+      } catch (e) {}
+      // 标签切换会改写同一 iframe 的 src，load 后重新按内容回填
+      if (!child.__jwXkBound) { child.__jwXkBound = true; child.addEventListener('load', fit); }
+    }
+    return Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight);
+  }
+  function fit(){
+    try {
+      f.style.setProperty('height', '120px', 'important');
+      var h = fitDoc(f.contentDocument, 0);
+      f.style.setProperty('height', Math.min(Math.max(h, 120), 6000) + 'px', 'important');
+    } catch (e) {}
+  }
+  if (!f.__jwXkBound) { f.__jwXkBound = true; f.addEventListener('load', fit); }
+  fit();
+})()
+""".trimIndent()
+
 /** 登录表单探测：账号密码输入框同时存在即判定为登录页。 */
 private val LOGIN_FORM_JS = """
 (function(){var a=document.getElementById('userAccount');var p=document.getElementById('userPassword');return !!(a&&p);})()
@@ -340,9 +438,12 @@ private fun ToolWebView(
     var sessionJsonHandled by remember(tool.path) { mutableStateOf(false) }
     var showScriptManager by remember { mutableStateOf(false) }
     var showPageSource by remember { mutableStateOf(false) }
+    var showGrabber by remember { mutableStateOf(false) }
+    val grabberEnabled by GrabberSettings.enabled
     val developerMode by AppSettings.developerMode
     val isKbxy = tool.path == "/jsxsd/kbxx/jsjy_query"
     val isFullWeb = tool.path == FULL_WEB_HOME_PATH
+    val isSelectCenter = tool.path == SELECT_CENTER_PATH
 
     val webView = remember(tool.path) {
         WebView(context.applicationContext).apply {
@@ -390,7 +491,16 @@ private fun ToolWebView(
                     view.evaluateJavascript(HEIGHT_FIX_JS, null)
                     view.evaluateJavascript(WIDTH_FIX_JS, null)
                     view.evaluateJavascript(HOME_FRAME_FIX_JS, null)
+                    view.evaluateJavascript(SELECT_CLASS_FIX_JS, null)
                     if (isKbxy) view.evaluateJavascript(KBXY_FIX_JS, null)
+                    if (isSelectCenter && GrabberSettings.enabled.value) {
+                        view.evaluateJavascript(COURSE_GRABBER_JS, null)
+                        val cfgLiteral = JSONObject.quote(GrabberSettings.config.value.toJson())
+                        view.evaluateJavascript(
+                            "window.__NEFU_GRAB_NATIVE__&&window.__NEFU_GRAB_NATIVE__.applyConfig($cfgLiteral)",
+                            null
+                        )
+                    }
                     injectUserScripts(view, url)
                     if (!pollActive) {
                         pollActive = true
@@ -399,6 +509,7 @@ private fun ToolWebView(
                                 view.evaluateJavascript(HEIGHT_FIX_JS, null)
                                 view.evaluateJavascript(WIDTH_FIX_JS, null)
                                 view.evaluateJavascript(HOME_FRAME_FIX_JS, null)
+                                view.evaluateJavascript(SELECT_CLASS_FIX_JS, null)
                                 if (isKbxy) view.evaluateJavascript(KBXY_FIX_JS, null)
                                 poll()
                             }, 1200)
@@ -415,7 +526,26 @@ private fun ToolWebView(
         onDispose { webView.destroy() }
     }
 
-    BackHandler(enabled = true) {
+    // 总开关切换后立即生效：开启时补注入引擎，关闭时停止查询并收起面板
+    LaunchedEffect(isSelectCenter, grabberEnabled) {
+        if (!isSelectCenter) return@LaunchedEffect
+        if (grabberEnabled) {
+            webView.evaluateJavascript(COURSE_GRABBER_JS, null)
+            val cfgLiteral = JSONObject.quote(GrabberSettings.config.value.toJson())
+            webView.evaluateJavascript(
+                "window.__NEFU_GRAB_NATIVE__&&window.__NEFU_GRAB_NATIVE__.applyConfig($cfgLiteral)",
+                null
+            )
+        } else {
+            webView.evaluateJavascript(
+                "window.__NEFU_GRAB_NATIVE__&&window.__NEFU_GRAB_NATIVE__.stop()",
+                null
+            )
+            showGrabber = false
+        }
+    }
+
+    BackHandler(enabled = !showGrabber) {
         if (canGoBack) {
             webView.goBack()
         } else {
@@ -438,6 +568,11 @@ private fun ToolWebView(
                     }
                 },
                 actions = {
+                    if (isSelectCenter && grabberEnabled) {
+                        IconButton(onClick = { showGrabber = true }) {
+                            Icon(GrabberIcon, contentDescription = "抢课助手")
+                        }
+                    }
                     if (developerMode) {
                         IconButton(onClick = { showPageSource = true }) {
                             Icon(Icons.Filled.Info, contentDescription = "查看页面源码")
@@ -470,6 +605,12 @@ private fun ToolWebView(
                 webView = webView,
                 title = tool.title,
                 onDismiss = { showPageSource = false }
+            )
+        }
+        if (showGrabber && isSelectCenter && grabberEnabled) {
+            CourseGrabberSheet(
+                webView = webView,
+                onDismiss = { showGrabber = false }
             )
         }
     }

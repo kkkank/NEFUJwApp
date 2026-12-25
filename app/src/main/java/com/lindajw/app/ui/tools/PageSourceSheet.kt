@@ -80,7 +80,7 @@ private val SOURCE_POLL_JS = """
 """.trimIndent()
 
 /** evaluateJavascript 回传的是 JSON 编码值，解出字符串。 */
-private fun decodeJsResult(result: String?): String {
+internal fun decodeJsResult(result: String?): String {
     if (result == null || result == "null") return ""
     return runCatching {
         JSONObject("{\"v\":$result}").getString("v")
