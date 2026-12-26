@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -107,13 +108,14 @@ private const val COURSE_SCORE_PATH = "/jsxsd/kscj/cjcx_frm"
 private const val TRAINING_PLAN_PATH = "/jsxsd/pyfa/pyfa_query"
 /** 学生选课中心：注入抢课引擎并提供原生控制面板入口。 */
 private const val SELECT_CENTER_PATH = "/jsxsd/xsxk/xklc_list"
+private const val CLASSROOM_USAGE_PATH = "/jsxsd/kbxx/jsjy_query"
 
 private val TOOLS = listOf(
     Tool("网页版教务系统", "在应用内访问完整教务系统", FULL_WEB_HOME_PATH, Icons.Filled.Home),
     Tool("课程成绩查询", "按课程筛选成绩与绩点", COURSE_SCORE_PATH, Icons.Filled.Star, requiresLogin = false),
     Tool("培养方案", "查看专业培养方案", TRAINING_PLAN_PATH, Icons.AutoMirrored.Filled.List, requiresLogin = false),
     Tool("学生选课中心", "查看选课轮次并进入选课", SELECT_CENTER_PATH, Icons.Filled.Create),
-    Tool("教室使用情况", "教师教室借用查询", "/jsxsd/kbxx/jsjy_query", Icons.Filled.Place),
+    Tool("教室使用情况", "按周次或日期查询教室空闲与占用", CLASSROOM_USAGE_PATH, Icons.Filled.Place),
     Tool("应用设置", "自动登录与主题色", "", Icons.Filled.Settings)
 )
 
@@ -126,32 +128,37 @@ fun ToolsScreen(
     onSettingsChange: (Boolean) -> Unit,
     onLoginRequest: () -> Unit = {}
 ) {
+    val tool = currentTool
     when {
         settingsOpen -> SettingsScreen(
             vm = vm,
             onBack = { onSettingsChange(false) },
             onLoginRequest = onLoginRequest
         )
-        currentTool?.path == COURSE_SCORE_PATH -> CourseScoreScreen(
+        tool?.path == COURSE_SCORE_PATH -> CourseScoreScreen(
             vm = vm,
             onClose = { onToolChange(null) }
         )
-        currentTool?.path == TRAINING_PLAN_PATH -> TrainingPlanScreen(
+        tool?.path == TRAINING_PLAN_PATH -> TrainingPlanScreen(
             vm = vm,
             onClose = { onToolChange(null) }
         )
-        currentTool != null -> ToolWebView(
-            currentTool!!,
+        tool?.path == CLASSROOM_USAGE_PATH -> ClassroomUsageScreen(
             vm = vm,
             onClose = { onToolChange(null) }
         )
-        else -> ToolsList(onOpen = { tool ->
-            if (tool.path.isBlank()) {
+        tool != null -> ToolWebView(
+            tool,
+            vm = vm,
+            onClose = { onToolChange(null) }
+        )
+        else -> ToolsList(onOpen = { item ->
+            if (item.path.isBlank()) {
                 onSettingsChange(true)
             } else {
                 // 原生缓存页允许离线进入，网页功能需先确认登录态并在登录后重放打开动作
-                if (tool.requiresLogin) vm.requireLoginThen { onToolChange(tool) }
-                else onToolChange(tool)
+                if (item.requiresLogin) vm.requireLoginThen { onToolChange(item) }
+                else onToolChange(item)
             }
         })
     }
@@ -163,8 +170,7 @@ private fun ToolsList(onOpen: (Tool) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("工具") })
         LazyColumn(Modifier.fillMaxSize()) {
-            items(TOOLS.size) { i ->
-                val tool = TOOLS[i]
+            items(TOOLS, key = { it.title }) { tool ->
                 Card(
                     onClick = { onOpen(tool) },
                     modifier = Modifier
@@ -298,56 +304,6 @@ private val HOME_FRAME_FIX_JS = """
 })()
 """.trimIndent()
 
-/** 教室使用页修复：放宽缩放上限、用 innerWidth 撑开容器，表格允许横向滚动。 */
-private val KBXY_FIX_JS = """
-(function(){
-  try{
-    var vm = document.querySelector('meta[name=viewport]');
-    if (vm) {
-      var c = vm.getAttribute('content') || '';
-      var nc = c.replace(/user-scalable\s*=\s*(no|0)/gi, 'user-scalable=yes')
-                .replace(/maximum-scale\s*=\s*([0-9.]+)/gi, 'maximum-scale=5')
-                .replace(/minimum-scale\s*=\s*([0-9.]+)/gi, 'minimum-scale=0.5');
-      if (nc !== c) vm.setAttribute('content', nc);
-    }
-  }catch(e){}
-  try{
-    var vw = window.innerWidth || document.documentElement.clientWidth;
-    var roots = [document.documentElement, document.body];
-    var rs = document.querySelectorAll('.qz-body,.dayTable,.search-content');
-    for (var i = 0; i < rs.length; i++) roots.push(rs[i]);
-    for (var j = 0; j < roots.length; j++) {
-      var e = roots[j];
-      if (!e) continue;
-      e.style.setProperty('width', vw + 'px', 'important');
-      e.style.setProperty('min-width', vw + 'px', 'important');
-      e.style.setProperty('max-width', 'none', 'important');
-    }
-  }catch(e){}
-  try{
-    var tables = document.querySelectorAll('table');
-    var best = null, bestN = 0;
-    for (var i = 0; i < tables.length; i++) {
-      var n = tables[i].querySelectorAll('tbody tr').length;
-      if (n > bestN) { bestN = n; best = tables[i]; }
-    }
-    if (best && bestN > 0) {
-      best.style.setProperty('width', '100%', 'important');
-      best.style.setProperty('max-width', 'none', 'important');
-      var p = best.parentElement;
-      while (p && p !== document.documentElement) {
-        var cs = window.getComputedStyle(p);
-        if (cs.overflowX === 'hidden' || cs.overflowY === 'hidden') {
-          p.style.setProperty('overflow-x', 'auto', 'important');
-          p.style.setProperty('overflow-y', 'visible', 'important');
-        }
-        p = p.parentElement;
-      }
-    }
-  }catch(e){}
-})()
-""".trimIndent()
-
 /**
  * 选课页适配：统一 980px 布局视口并保留顶部折叠态，由内向外递归展开底部多层 iframe。
  * 各选课标签共用第三层 iframe，切换时解除百分比高度链与内嵌滚动容器并按内容高度回填。
@@ -422,7 +378,13 @@ private val SESSION_JSON_JS = """
 (function(){var t=(document.body&&document.body.innerText||'').trim();return t.indexOf('"flag1"')>=0&&t.indexOf('"msgContent"')>=0;})()
 """.trimIndent()
 
-/** 应用内浏览器：WebView 配置、缩放与 CSS 布局修复；教室使用页另注入 KBXY_FIX_JS。 */
+/** 布局修复轮询句柄，供销毁 WebView 时撤销尚未执行的定时任务。 */
+private class LayoutPoll {
+    var active = false
+    var task: Runnable? = null
+}
+
+/** 应用内浏览器：WebView 配置、缩放与 CSS 布局修复。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -441,9 +403,9 @@ private fun ToolWebView(
     var showGrabber by remember { mutableStateOf(false) }
     val grabberEnabled by GrabberSettings.enabled
     val developerMode by AppSettings.developerMode
-    val isKbxy = tool.path == "/jsxsd/kbxx/jsjy_query"
     val isFullWeb = tool.path == FULL_WEB_HOME_PATH
     val isSelectCenter = tool.path == SELECT_CENTER_PATH
+    val layoutPoll = remember(tool.path) { LayoutPoll() }
 
     val webView = remember(tool.path) {
         WebView(context.applicationContext).apply {
@@ -463,7 +425,6 @@ private fun ToolWebView(
                 }
             }
             webViewClient = object : WebViewClient() {
-                private var pollActive = false
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     canGoBack = view.canGoBack()
                 }
@@ -492,7 +453,6 @@ private fun ToolWebView(
                     view.evaluateJavascript(WIDTH_FIX_JS, null)
                     view.evaluateJavascript(HOME_FRAME_FIX_JS, null)
                     view.evaluateJavascript(SELECT_CLASS_FIX_JS, null)
-                    if (isKbxy) view.evaluateJavascript(KBXY_FIX_JS, null)
                     if (isSelectCenter && GrabberSettings.enabled.value) {
                         view.evaluateJavascript(COURSE_GRABBER_JS, null)
                         val cfgLiteral = JSONObject.quote(GrabberSettings.config.value.toJson())
@@ -502,17 +462,19 @@ private fun ToolWebView(
                         )
                     }
                     injectUserScripts(view, url)
-                    if (!pollActive) {
-                        pollActive = true
+                    if (!layoutPoll.active) {
+                        layoutPoll.active = true
                         fun poll() {
-                            view.postDelayed({
+                            val task = Runnable {
+                                if (!layoutPoll.active) return@Runnable
                                 view.evaluateJavascript(HEIGHT_FIX_JS, null)
                                 view.evaluateJavascript(WIDTH_FIX_JS, null)
                                 view.evaluateJavascript(HOME_FRAME_FIX_JS, null)
                                 view.evaluateJavascript(SELECT_CLASS_FIX_JS, null)
-                                if (isKbxy) view.evaluateJavascript(KBXY_FIX_JS, null)
                                 poll()
-                            }, 1200)
+                            }
+                            layoutPoll.task = task
+                            view.postDelayed(task, 1200)
                         }
                         poll()
                     }
@@ -523,7 +485,11 @@ private fun ToolWebView(
     }
 
     DisposableEffect(webView) {
-        onDispose { webView.destroy() }
+        onDispose {
+            layoutPoll.active = false
+            layoutPoll.task?.let { webView.removeCallbacks(it) }
+            webView.destroy()
+        }
     }
 
     // 总开关切换后立即生效：开启时补注入引擎，关闭时停止查询并收起面板

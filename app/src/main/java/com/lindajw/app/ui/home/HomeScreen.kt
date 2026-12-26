@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
@@ -58,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,12 +122,15 @@ fun HomeScreen(vm: AppViewModel) {
                 IconButton(onClick = { adding = true }) {
                     Icon(Icons.Filled.Add, contentDescription = "添加课程")
                 }
-                IconButton(onClick = {
-                    vm.loadTimetable(
-                        vm.ttTerm.ifBlank { null },
-                        vm.ttCampus.ifBlank { null }
-                    )
-                }) {
+                IconButton(
+                    enabled = !vm.ttLoading,
+                    onClick = {
+                        vm.loadTimetable(
+                            vm.ttTerm.ifBlank { null },
+                            vm.ttCampus.ifBlank { null }
+                        )
+                    }
+                ) {
                     Icon(Icons.Filled.Refresh, contentDescription = "刷新课表")
                 }
                 Box {
@@ -216,9 +221,7 @@ fun HomeScreen(vm: AppViewModel) {
                     pendingDelete = null
                 }) { Text(if (isExam) "知道了" else "删除") }
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text("取消") }
-            }
+            dismissButton = if (isExam) null else ({ TextButton(onClick = { pendingDelete = null }) { Text("取消") } })
         )
     }
 
@@ -290,8 +293,8 @@ private fun TimetableContent(
     onCourseClick: (CourseItem) -> Unit
 ) {
     val week = vm.currentWeek
-    val todayIdx = LocalDate.now().dayOfWeek.value // 1=周一 … 7=周日
     val todayDate = LocalDate.now()
+    val todayIdx = todayDate.dayOfWeek.value // 1=周一 … 7=周日
 
     fun inWeek(c: CourseItem) = c.weekStart == 0 || week in c.weekStart..c.weekEnd
 
@@ -343,8 +346,10 @@ private fun TimetableContent(
                         Modifier.height(DAY_HEADER_H).fillMaxWidth(),
                         contentAlignment = Alignment.Center
                     ) {
+                        val firstMonth = weekDates.first().monthValue
+                        val lastMonth = weekDates.last().monthValue
                         Text(
-                            "${weekDates[0].monthValue}月",
+                            if (firstMonth == lastMonth) "${firstMonth}月" else "${firstMonth}-${lastMonth}月",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -352,7 +357,6 @@ private fun TimetableContent(
                 }
                 weekDates.forEachIndexed { i, date ->
                     val isToday = date == todayDate
-                    val dark = isSystemInDarkTheme()
                     Box(
                         Modifier.width(dayW).height(DAY_HEADER_H),
                         contentAlignment = Alignment.Center
@@ -368,8 +372,7 @@ private fun TimetableContent(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier.size(28.dp).then(
                                     if (isToday) Modifier.background(
-                                        if (dark) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurface,
+                                        MaterialTheme.colorScheme.primary,
                                         CircleShape
                                     ) else Modifier
                                 )
@@ -378,10 +381,8 @@ private fun TimetableContent(
                                     "${date.dayOfMonth}",
                                     fontSize = 15.sp,
                                     fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isToday) {
-                                        if (dark) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.surface
-                                    } else MaterialTheme.colorScheme.onSurface
+                                    color = if (isToday) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -546,9 +547,12 @@ private fun CourseDetailSheet(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
-                TextButton(onClick = onEdit) { Text("编辑") }
-                TextButton(onClick = onDelete) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
+                // 考试生成的课程由教务数据决定，不提供本机编辑与删除
+                if (!course.id.startsWith("exam|")) {
+                    TextButton(onClick = onEdit) { Text("编辑") }
+                    TextButton(onClick = onDelete) {
+                        Text("删除", color = MaterialTheme.colorScheme.error)
+                    }
                 }
                 TextButton(onClick = onDismiss) { Text("关闭") }
             }
@@ -573,6 +577,7 @@ private fun CourseEditorSheet(
     var teacher by remember { mutableStateOf(initial?.teacher.orEmpty()) }
     var room by remember { mutableStateOf(initial?.room.orEmpty()) }
     var weeksText by remember { mutableStateOf(initial?.weeksText.orEmpty()) }
+    var error by remember { mutableStateOf("") }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -589,38 +594,58 @@ private fun CourseEditorSheet(
             )
             CourseField("课程名称", name) { name = it }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) { CourseField("星期(1-7)", day) { day = it } }
-                Box(Modifier.weight(1f)) { CourseField("起始节", sectionStart) { sectionStart = it } }
-                Box(Modifier.weight(1f)) { CourseField("结束节", sectionEnd) { sectionEnd = it } }
+                Box(Modifier.weight(1f)) { CourseField("星期(1-7)", day, numeric = true) { day = it } }
+                Box(Modifier.weight(1f)) { CourseField("起始节", sectionStart, numeric = true) { sectionStart = it } }
+                Box(Modifier.weight(1f)) { CourseField("结束节", sectionEnd, numeric = true) { sectionEnd = it } }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) { CourseField("起始周", weekStart) { weekStart = it } }
-                Box(Modifier.weight(1f)) { CourseField("结束周", weekEnd) { weekEnd = it } }
+                Box(Modifier.weight(1f)) { CourseField("起始周", weekStart, numeric = true) { weekStart = it } }
+                Box(Modifier.weight(1f)) { CourseField("结束周", weekEnd, numeric = true) { weekEnd = it } }
             }
             CourseField("教师", teacher) { teacher = it }
             CourseField("地点", room) { room = it }
             CourseField("时间说明", weeksText) { weeksText = it }
+            if (error.isNotEmpty()) {
+                Text(
+                    error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
                 TextButton(onClick = onDismiss) { Text("取消") }
                 TextButton(onClick = {
-                    val ws = weekStart.toIntOrNull()?.coerceIn(1, 30) ?: 1
-                    val we = weekEnd.toIntOrNull()?.coerceIn(ws, 30) ?: ws
-                    val ss = sectionStart.toIntOrNull()?.coerceIn(1, 12) ?: 1
-                    val se = sectionEnd.toIntOrNull()?.coerceIn(ss, 12) ?: ss
+                    // 非法输入直接提示并保留弹窗，不静默改写为用户未输入的数值
+                    val dVal = day.toIntOrNull()
+                    if (name.isBlank()) { error = "请填写课程名称"; return@TextButton }
+                    if (dVal == null || dVal !in 1..7) { error = "星期需为 1-7 的整数"; return@TextButton }
+                    val ssVal = sectionStart.toIntOrNull()
+                    val seVal = sectionEnd.toIntOrNull()
+                    if (ssVal == null || seVal == null || ssVal !in 1..12 || seVal !in 1..12) {
+                        error = "节次需为 1-12 的整数"; return@TextButton
+                    }
+                    if (ssVal > seVal) { error = "起始节不能大于结束节"; return@TextButton }
+                    val wsVal = weekStart.toIntOrNull()
+                    val weVal = weekEnd.toIntOrNull()
+                    if (wsVal == null || weVal == null || wsVal !in 1..30 || weVal !in 1..30) {
+                        error = "周次需为 1-30 的整数"; return@TextButton
+                    }
+                    if (wsVal > weVal) { error = "起始周不能大于结束周"; return@TextButton }
+                    error = ""
                     onSave(
                         CourseItem(
                             id = initial?.id.orEmpty(),
-                            name = name.ifBlank { "未命名课程" },
-                            slot = ss,
-                            day = day.toIntOrNull()?.coerceIn(1, 7) ?: 1,
+                            name = name.trim(),
+                            slot = ssVal,
+                            day = dVal,
                             weeksText = weeksText,
-                            weekStart = ws,
-                            weekEnd = we,
-                            sectionStart = ss,
-                            sectionEnd = se,
+                            weekStart = wsVal,
+                            weekEnd = weVal,
+                            sectionStart = ssVal,
+                            sectionEnd = seVal,
                             teacher = teacher,
                             room = room,
                             code = initial?.code.orEmpty(),
@@ -635,12 +660,20 @@ private fun CourseEditorSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CourseField(label: String, value: String, onChange: (String) -> Unit) {
+private fun CourseField(
+    label: String,
+    value: String,
+    numeric: Boolean = false,
+    onChange: (String) -> Unit
+) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
         singleLine = true,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text
+        ),
         modifier = Modifier.fillMaxWidth()
     )
 }

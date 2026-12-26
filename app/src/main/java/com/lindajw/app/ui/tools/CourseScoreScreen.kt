@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -104,7 +105,10 @@ fun CourseScoreScreen(vm: AppViewModel, onClose: () -> Unit) {
                 zytype = zytype, kksj = kksj, kcxz = kcxz, kcsx = kcsx, xsfs = xsfs, kcmc = kcmc,
                 onZytype = { zytype = it }, onKksj = { kksj = it }, onKcxz = { kcxz = it },
                 onKcsx = { kcsx = it }, onXsfs = { xsfs = it }, onKcmc = { kcmc = it },
-                onQuery = { vm.requireLoginThen { vm.applyCourseScoreFilters(currentFilters()) } },
+                onQuery = {
+                    detailIndex = -1
+                    vm.requireLoginThen { vm.applyCourseScoreFilters(currentFilters()) }
+                },
                 onDetail = { detailIndex = it }
             )
         }
@@ -205,9 +209,12 @@ private fun ScoreCard(
         onClick = onClick,
         trailing = {
             if (ref.xs0101id.isNotBlank() || ref.jx0404id.isNotBlank()) {
-                TextButton(onClick = onClick, modifier = Modifier.padding(top = 4.dp)) {
-                    Text("查看成绩详情")
-                }
+                Text(
+                    "查看成绩详情 ›",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
             }
         }
     )
@@ -245,27 +252,50 @@ private fun ScoreDetailContent(ref: CourseScoreRef) {
         }
     }
     var text by remember { mutableStateOf("正在加载…") }
+    var failed by remember { mutableStateOf(false) }
+    var retryKey by remember { mutableIntStateOf(0) }
     DisposableEffect(webView) {
-        onDispose { webView.destroy() }
+        onDispose {
+            webView.stopLoading()
+            webView.destroy()
+        }
     }
-    LaunchedEffect(ref) {
+    LaunchedEffect(ref, retryKey) {
+        text = "正在加载…"
+        failed = false
         val url = WebLoader.BASE_URL +
             "/jsxsd/kscj/pscj_list.do?xs0101id=${ref.xs0101id}&jx0404id=${ref.jx0404id}&cj0708id=${ref.cj0708id}&zcj=${ref.zcj}"
         webView.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView?, url: String?) {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: android.webkit.WebResourceRequest?
+            ): Boolean = request?.url?.toString().orEmpty() != url
+
+            override fun onPageFinished(view: WebView?, loadedUrl: String?) {
+                if (loadedUrl != url) return
                 view?.evaluateJavascript(
                     "(function(){var t=(document.body&&document.body.innerText||'').replace(/\\n{2,}/g,'\\n').trim();return t;})()"
                 ) { result ->
                     val value = result?.trim('"')?.replace("\\n", "\n").orEmpty()
-                    if (value.isNotBlank()) text = value
+                    text = value.ifBlank { "暂无分项成绩信息" }
                 }
             }
         }
+        webView.stopLoading()
         webView.loadUrl(url)
+        kotlinx.coroutines.delay(10_000)
+        // 超时仍未取到正文时给出明确反馈与就地重试入口
+        if (text == "正在加载…") {
+            text = "加载超时，请检查网络后重试"
+            failed = true
+        }
     }
     Box(Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 440.dp)) {
         Column(Modifier.verticalScroll(rememberScrollState()).background(MaterialTheme.colorScheme.surface)) {
             Text(text, style = MaterialTheme.typography.bodyMedium)
+            if (failed) {
+                TextButton(onClick = { retryKey++ }) { Text("重试") }
+            }
         }
     }
 }

@@ -6,6 +6,7 @@ import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -29,8 +30,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -58,23 +62,20 @@ fun LoginScreen(
     autoAccount: SavedAccount? = null
 ) {
     val context = LocalContext.current
-    val username = remember {
-        mutableStateOf(autoAccount?.account ?: AppSettings.savedAccount.value)
-    }
-    val password = remember {
-        mutableStateOf(autoAccount?.password ?: AppSettings.savedPassword.value)
-    }
-    val hint = remember { mutableStateOf(if (autoAccount != null) "" else "请先登录系统") }
+    var username by remember { mutableStateOf(autoAccount?.account ?: AppSettings.savedAccount.value) }
+    var password by remember { mutableStateOf(autoAccount?.password ?: AppSettings.savedPassword.value) }
+    var hint by remember { mutableStateOf(if (autoAccount != null) "" else "请先登录系统") }
+    var submitting by remember { mutableStateOf(false) }
+    var loginHandled by remember { mutableStateOf(false) }
+    var checkStarted by remember { mutableStateOf(false) }
+    var autoSubmitDone by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    val submitTimeout = remember { arrayOfNulls<Runnable>(1) }
+    val checkTimeout = remember { arrayOfNulls<Runnable>(1) }
 
     fun toast(msg: String) {
         Toast.makeText(context.applicationContext, msg, Toast.LENGTH_SHORT).show()
     }
-
-    val submitting = remember { mutableStateOf(false) }
-    val loginHandled = remember { mutableStateOf(false) }
-    val checkStarted = remember { mutableStateOf(false) }
-    val autoSubmitDone = remember { mutableStateOf(false) }
-    val attempt = remember { mutableStateOf(0) }
 
     /** 表单就绪探测：三项输入框渲染完成后才允许提交。 */
     val formReadyJs = """
@@ -87,76 +88,94 @@ fun LoginScreen(
 """.trimIndent()
 
     fun scheduleLoginCheck(view: WebView) {
-        if (checkStarted.value) return
-        checkStarted.value = true
+        if (checkStarted) return
+        checkStarted = true
+        val startedAt = System.currentTimeMillis()
         fun tick() {
-            if (!view.isAttachedToWindow) return
+            if (!view.isAttachedToWindow || loginHandled) return
+            // 登录状态确认最多轮询 3 分钟，避免密码错误等场景无限请求
+            if (System.currentTimeMillis() - startedAt > 180_000L) {
+                submitting = false
+                val msg = "登录确认超时，请重试"
+                if (autoAccount != null) toast(msg) else hint = msg
+                return
+            }
             view.evaluateJavascript(ParseScripts.LOGIN_CHECK_JS) { result ->
-                if (!loginHandled.value && result != null && result.contains("\"ok\":true")) {
-                    loginHandled.value = true
-                    AppSettings.saveCredentials(username.value, password.value)
+                if (loginHandled || !view.isAttachedToWindow) return@evaluateJavascript
+                if (result != null && result.contains("\"ok\":true")) {
+                    loginHandled = true
+                    AppSettings.saveCredentials(username, password)
                     if (autoAccount != null) toast("自动登录成功，正在进入主页…")
-                    else hint.value = "登录成功，正在进入主页…"
+                    else hint = "登录成功，正在进入主页…"
                     onLoginSuccess()
                 } else {
                     view.evaluateJavascript(
                         "(function(){var e=document.getElementById('showMsg');return e?(e.innerText||e.textContent||''):'';})()"
                     ) { msg ->
                         val text = msg?.trim('"').orEmpty()
-                        if (!loginHandled.value && text.isNotBlank() && text != "请先登录系统") {
-                            if (autoAccount != null) toast(text) else hint.value = text
+                        if (!loginHandled && text.isNotBlank() && text != "请先登录系统") {
+                            if (autoAccount != null) toast(text) else hint = text
                         }
                     }
-                    view.postDelayed({ tick() }, 1000)
+                    val next = Runnable { tick() }
+                    checkTimeout[0]?.let(view::removeCallbacks)
+                    checkTimeout[0] = next
+                    view.postDelayed(next, 1000)
                 }
             }
         }
         tick()
     }
 
-    /** 提交入口：等待表单就绪，250ms 轮询，最多 15 秒。 */
+    /** 提交入口：等待表单就绪，250ms 轮询，最多 15 秒；8 秒内未完成判定本次失败。 */
     fun submitLogin(view: WebView) {
-        if (submitting.value || loginHandled.value) return
-        if (username.value.isBlank() || password.value.isBlank()) {
-            hint.value = "请输入账号和密码"
+        if (submitting || loginHandled) return
+        if (username.isBlank() || password.isBlank()) {
+            hint = "请输入账号和密码"
             return
         }
 
-        val myAttempt = attempt.value + 1
-        attempt.value = myAttempt
-        submitting.value = true
+        val myAttempt = attempt + 1
+        attempt = myAttempt
+        submitting = true
+        submitTimeout[0]?.let(view::removeCallbacks)
         if (autoAccount != null) toast("正在加载登录页，请稍候…")
-        else hint.value = "正在加载登录页，请稍候…"
+        else hint = "正在加载登录页，请稍候…"
 
         fun checkReady(waitedMs: Int) {
-            if (!view.isAttachedToWindow || myAttempt != attempt.value) return
+            if (!view.isAttachedToWindow || myAttempt != attempt) return
             view.evaluateJavascript(formReadyJs) { result ->
+                if (myAttempt != attempt || !view.isAttachedToWindow) return@evaluateJavascript
                 val ready = result != null && result.contains("\"ready\":true")
                 if (ready) {
                     if (autoAccount != null) toast("正在使用 ${autoAccount.account} 自动登录…")
-                    else hint.value = "正在登录…"
-                    view.evaluateJavascript(buildSubmitJs(username.value, password.value)) { submitResult ->
+                    else hint = "正在登录…"
+                    view.evaluateJavascript(buildSubmitJs(username, password)) { submitResult ->
+                        if (myAttempt != attempt || loginHandled) return@evaluateJavascript
                         val json = runCatching { JSONObject(submitResult ?: "{}") }.getOrNull()
                         val ok = json?.optBoolean("ok") == true
                         if (!ok) {
-                            submitting.value = false
+                            submitting = false
+                            submitTimeout[0]?.let(view::removeCallbacks)
                             val msg = json?.optString("msg").orEmpty().ifBlank { "登录提交失败，请重试" }
-                            if (autoAccount != null) toast("自动登录失败：$msg") else hint.value = msg
+                            if (autoAccount != null) toast("自动登录失败：$msg") else hint = msg
+                            return@evaluateJavascript
                         }
                         scheduleLoginCheck(view)
                     }
-                    view.postDelayed({
-                        if (myAttempt == attempt.value && !loginHandled.value) {
-                            submitting.value = false
+                    val timeoutTask = Runnable {
+                        if (myAttempt == attempt && !loginHandled) {
+                            submitting = false
                             if (autoAccount != null) toast("自动登录未完成，请检查账号密码")
-                            else hint.value = "登录未完成，请检查账号密码后重试"
+                            else hint = "登录未完成，请检查账号密码后重试"
                         }
-                    }, 8000)
+                    }
+                    submitTimeout[0] = timeoutTask
+                    view.postDelayed(timeoutTask, 8000)
                 } else if (waitedMs >= 15000) {
-                    if (loginHandled.value) return@evaluateJavascript
-                    submitting.value = false
-                    if (autoAccount != null) toast("登录页加载超时，请检查网络后重试")
-                    else hint.value = "登录页加载超时，请检查网络后重试"
+                    submitting = false
+                    val msg = "登录页加载超时，请检查网络后重试"
+                    if (autoAccount != null) toast(msg) else hint = msg
                 } else {
                     view.postDelayed({ checkReady(waitedMs + 250) }, 250)
                 }
@@ -182,8 +201,8 @@ fun LoginScreen(
             webViewClient = object : CleanWebViewClient() {
                 override fun onPageFinished(view: WebView, url: String) {
                     scheduleLoginCheck(view)
-                    if (autoAccount != null && !autoSubmitDone.value) {
-                        autoSubmitDone.value = true
+                    if (autoAccount != null && !autoSubmitDone) {
+                        autoSubmitDone = true
                         submitLogin(view)
                     }
                 }
@@ -193,7 +212,12 @@ fun LoginScreen(
     }
 
     DisposableEffect(webView) {
-        onDispose { webView.destroy() }
+        onDispose {
+            submitTimeout[0]?.let(webView::removeCallbacks)
+            checkTimeout[0]?.let(webView::removeCallbacks)
+            webView.stopLoading()
+            webView.destroy()
+        }
     }
 
     Box(
@@ -224,21 +248,21 @@ fun LoginScreen(
                 )
                 Spacer(Modifier.height(18.dp))
                 OutlinedTextField(
-                    value = username.value,
-                    onValueChange = { username.value = it },
+                    value = username,
+                    onValueChange = { username = it },
                     label = { Text("请输入账号") },
                     singleLine = true,
-                    enabled = !submitting.value,
+                    enabled = !submitting,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
-                    value = password.value,
-                    onValueChange = { password.value = it },
+                    value = password,
+                    onValueChange = { password = it },
                     label = { Text("请输入密码") },
                     singleLine = true,
-                    enabled = !submitting.value,
+                    enabled = !submitting,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password,
@@ -248,17 +272,17 @@ fun LoginScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 10.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .clickable { AppSettings.setAutoLogin(!AppSettings.autoLogin.value) },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(
-                        checked = AppSettings.autoLogin.value,
-                        onCheckedChange = { AppSettings.setAutoLogin(it) }
-                    )
+                    Checkbox(checked = AppSettings.autoLogin.value, onCheckedChange = null)
                     Text("自动登录", style = MaterialTheme.typography.bodyMedium)
                 }
                 Text(
-                    hint.value,
+                    hint,
                     color = MaterialTheme.colorScheme.error,
                     fontSize = 12.sp,
                     modifier = Modifier
@@ -268,15 +292,15 @@ fun LoginScreen(
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = { submitLogin(webView) },
-                    enabled = !submitting.value,
+                    enabled = !submitting,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
                 ) {
-                    Text(if (submitting.value) "正在登录…" else "立即登录")
+                    Text(if (submitting) "正在登录…" else "立即登录")
                 }
                 TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-                    Text("返回课表")
+                    Text("暂不登录")
                 }
             }
         }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,6 +72,7 @@ fun OptionChip(
     Box {
         FilterChip(
             selected = false,
+            enabled = !options.isNullOrEmpty(),
             onClick = { open = true },
             label = { Text(label) },
             trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) }
@@ -124,6 +126,7 @@ fun FilterSearchBar(
             modifier = Modifier.weight(1f),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = {
+                if (!enabled) return@KeyboardActions
                 focusManager.clearFocus()
                 onQuery()
             })
@@ -163,7 +166,7 @@ fun SubPageTopBar(
                 }
             },
             actions = {
-                IconButton(onClick = onRefresh) {
+                IconButton(onClick = onRefresh, enabled = !loading) {
                     Icon(Icons.Filled.Refresh, contentDescription = "刷新")
                 }
             }
@@ -331,9 +334,9 @@ fun CourseFieldRows(headers: List<String>, row: List<String>, vararg skip: Int) 
         if (i in skip) continue
         val v = row.getOrNull(i).orEmpty()
         if (v.isBlank()) continue
-        Row {
+        Row(Modifier.padding(top = 2.dp)) {
             CaptionText("${headers[i]}：")
-            Text(v, style = MaterialTheme.typography.bodySmall)
+            Text(v, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
         }
     }
 }
@@ -353,7 +356,7 @@ fun CaptionText(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun StateColumn(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier = Modifier.fillMaxWidth().height(220.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         content = content

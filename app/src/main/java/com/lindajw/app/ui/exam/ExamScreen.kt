@@ -56,7 +56,7 @@ import com.lindajw.app.AppViewModel
 import com.lindajw.app.data.CalendarHelper
 import com.lindajw.app.data.WebLoader
 import com.lindajw.app.ui.common.CacheStatusBanner
-import com.lindajw.app.ui.common.CaptionText
+import com.lindajw.app.ui.common.CourseFieldRows
 import com.lindajw.app.ui.common.EmptyView
 import com.lindajw.app.ui.common.ErrorView
 import com.lindajw.app.ui.common.FilterChipsRow
@@ -98,12 +98,15 @@ fun ExamScreen(vm: AppViewModel) {
         TopAppBar(
             title = { Text("考试 / 成绩") },
             actions = {
-                IconButton(onClick = {
-                    vm.requireLoginThen {
-                        if (mode == 0) vm.loadExams(vm.examTerm.ifBlank { null }, vm.examCategory.ifBlank { null })
-                        else vm.loadGrades(vm.gradeTerm.ifBlank { null }, vm.gradeKind.ifBlank { null })
+                IconButton(
+                    enabled = if (mode == 0) !vm.examLoading else !vm.gradeLoading,
+                    onClick = {
+                        vm.requireLoginThen {
+                            if (mode == 0) vm.loadExams(vm.examTerm.ifBlank { null }, vm.examCategory.ifBlank { null })
+                            else vm.loadGrades(vm.gradeTerm.ifBlank { null }, vm.gradeKind.ifBlank { null })
+                        }
                     }
-                }) {
+                ) {
                     Icon(Icons.Filled.Refresh, contentDescription = "刷新")
                 }
             }
@@ -265,6 +268,7 @@ private fun GradeSection(vm: AppViewModel) {
                 options = grade?.terms,
                 current = vm.gradeTerm,
                 onSelect = {
+                    detailIndex = -1
                     vm.gradeTerm = it
                     vm.requireLoginThen { vm.loadGrades(it, vm.gradeKind.ifBlank { null }) }
                 }
@@ -274,6 +278,7 @@ private fun GradeSection(vm: AppViewModel) {
                 options = grade?.kinds,
                 current = vm.gradeKind,
                 onSelect = {
+                    detailIndex = -1
                     vm.gradeKind = it
                     vm.requireLoginThen { vm.loadGrades(vm.gradeTerm.ifBlank { null }, it) }
                 }
@@ -361,16 +366,10 @@ private fun DataCard(
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            headers.forEachIndexed { i, h ->
-                if (i == nameIdx || h == "序号" || h == "操作") return@forEachIndexed
-                val v = row.getOrNull(i) ?: return@forEachIndexed
-                if (v.isNotBlank()) {
-                    Row(Modifier.padding(top = 2.dp)) {
-                        CaptionText("$h：")
-                        Text(v, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
+            val skip = headers.indices.filter {
+                it == nameIdx || headers[it] == "序号" || headers[it] == "操作"
+            }.toIntArray()
+            CourseFieldRows(headers, row, *skip)
             if (onAddCalendar != null) {
                 val ev = ExamEvent(
                     course = cell(headers, row, "课程名称"),
@@ -450,11 +449,21 @@ private fun GradeDetailDialog(
                                 loadDataWithBaseURL(null, content, "text/html", "utf-8", null)
                             }
                         },
+                        onRelease = { it.destroy() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 200.dp, max = 520.dp)
                             .background(MaterialTheme.colorScheme.surface)
                     )
+                }
+            } else {
+                Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("成绩详情加载失败", color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { vm.loadGradeDetailHtml(detailId, dark) }) {
+                            Text("重试")
+                        }
+                    }
                 }
             }
         }

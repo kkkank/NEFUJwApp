@@ -13,10 +13,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import com.lindajw.app.data.AppSettings
+import com.lindajw.app.data.ClassroomUsageApi
 import com.lindajw.app.data.CalendarHelper
 import com.lindajw.app.data.LocalCourseStore
 import com.lindajw.app.data.ParseScripts
 import com.lindajw.app.data.WebLoader
+import com.lindajw.app.model.ClassroomColumn
+import com.lindajw.app.model.ClassroomFilters
+import com.lindajw.app.model.ClassroomFormOptions
+import com.lindajw.app.model.ClassroomMatrix
+import com.lindajw.app.model.ClassroomRoom
 import com.lindajw.app.model.CourseItem
 import com.lindajw.app.model.CourseScoreData
 import com.lindajw.app.model.CourseScoreFilters
@@ -1136,6 +1142,116 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         sb.append("</div>")
         return sb.toString()
+    }
+
+
+    // ---------- 教室使用情况 ----------
+    var kbFormOptions by mutableStateOf<ClassroomFormOptions?>(null)
+        private set
+    var kbUsageMatrix by mutableStateOf<ClassroomMatrix?>(null)
+        private set
+    var kbUsageFilters by mutableStateOf<ClassroomFilters?>(null)
+        private set
+    var kbUsageLoading by mutableStateOf(false)
+        private set
+    var kbUsageError by mutableStateOf<String?>(null)
+        private set
+    var kbUsageLoginExpired by mutableStateOf(false)
+        private set
+    var kbAreaOptions by mutableStateOf<List<TermOption>?>(null)
+        private set
+    var kbBuildingOptions by mutableStateOf<List<TermOption>?>(null)
+        private set
+    var kbRoomOptions by mutableStateOf<List<TermOption>?>(null)
+        private set
+
+
+    private var kbOptionsSeq = 0
+    private var kbUsageSeq = 0
+    private var kbAreaSeq = 0
+    private var kbBuildingSeq = 0
+    private var kbRoomSeq = 0
+
+    /** 首次进入教室页加载表单选项，拿到默认值后立即执行一次默认查询；已加载过则复用进程内结果。 */
+    fun initClassroomUsage(forceReloadOptions: Boolean = false) {
+        val cachedOptions = kbFormOptions
+        if (cachedOptions != null && !forceReloadOptions) {
+            val cur = kbUsageFilters ?: cachedOptions.defaults
+            refreshKbLinkedOptions(
+                cur,
+                reloadArea = kbAreaOptions == null,
+                reloadBuilding = kbBuildingOptions == null,
+                reloadRoom = kbRoomOptions == null
+            )
+            if (kbUsageMatrix == null && !kbUsageLoading) queryClassroomUsage(cur)
+            return
+        }
+        val seq = ++kbOptionsSeq
+        kbUsageLoading = true
+        kbUsageError = null
+        kbUsageLoginExpired = false
+        ClassroomUsageApi.fetchFormOptions(getApplication(), forceReload = forceReloadOptions) { res ->
+            if (seq != kbOptionsSeq) return@fetchFormOptions
+            val opts = res.data
+            if (opts == null) {
+                kbUsageLoading = false
+                kbUsageError = res.error ?: "教室表单加载失败"
+                kbUsageLoginExpired = res.loginRequired
+                return@fetchFormOptions
+            }
+            kbFormOptions = opts
+            val draft = kbUsageFilters ?: opts.defaults
+            kbUsageFilters = draft
+            refreshKbLinkedOptions(draft, reloadArea = true, reloadBuilding = true, reloadRoom = true)
+            queryClassroomUsage(draft)
+        }
+    }
+
+    /** 按指定条件查询教室矩阵；失败保留旧矩阵并提示原因。 */
+    fun queryClassroomUsage(filter: ClassroomFilters) {
+        val seq = ++kbUsageSeq
+        kbUsageFilters = filter
+        kbUsageLoading = true
+        kbUsageError = null
+        kbUsageLoginExpired = false
+        ClassroomUsageApi.queryMatrix(getApplication(), filter) { res ->
+            if (seq != kbUsageSeq) return@queryMatrix
+            kbUsageLoading = false
+            if (res.data != null) {
+                kbUsageMatrix = res.data
+            } else {
+                kbUsageError = res.error ?: "查询失败"
+                kbUsageLoginExpired = res.loginRequired
+            }
+        }
+    }
+
+    /** 按筛选层级刷新下拉联动列表；仅替换对应列表，不改动用户已选值。 */
+    fun refreshKbLinkedOptions(
+        filter: ClassroomFilters,
+        reloadArea: Boolean = false,
+        reloadBuilding: Boolean = false,
+        reloadRoom: Boolean = false
+    ) {
+        val ctx = getApplication<Application>()
+        if (reloadArea) {
+            val seq = ++kbAreaSeq
+            ClassroomUsageApi.loadAreaOptions(ctx, filter.xqbh) { res ->
+                if (seq == kbAreaSeq) res.data?.let { kbAreaOptions = it }
+            }
+        }
+        if (reloadBuilding) {
+            val seq = ++kbBuildingSeq
+            ClassroomUsageApi.loadBuildingOptions(ctx, filter.xqbh, filter.jxqbh) { res ->
+                if (seq == kbBuildingSeq) res.data?.let { kbBuildingOptions = it }
+            }
+        }
+        if (reloadRoom) {
+            val seq = ++kbRoomSeq
+            ClassroomUsageApi.loadRoomOptions(ctx, filter.xqbh, filter.jxqbh, filter.jxlbh, filter.jslx) { res ->
+                if (seq == kbRoomSeq) res.data?.let { kbRoomOptions = it }
+            }
+        }
     }
 
     private fun parseGrade(json: String): GradeData {

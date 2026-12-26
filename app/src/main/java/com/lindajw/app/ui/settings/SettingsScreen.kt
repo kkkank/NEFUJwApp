@@ -127,8 +127,10 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onLoginRequest: () -> U
                                         else "密码已加密保存"
                                     )
                                 }
-                                TextButton(onClick = { AppSettings.setLastAccount(item.account) }) {
-                                    Text("设为默认")
+                                if (item.account != AppSettings.lastAccount.value) {
+                                    TextButton(onClick = { AppSettings.setLastAccount(item.account) }) {
+                                        Text("设为默认")
+                                    }
                                 }
                                 TextButton(onClick = { AppSettings.removeAccount(item.account) }) {
                                     Text("删除")
@@ -216,7 +218,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onLoginRequest: () -> U
                                 .padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(selected = selected, onClick = { selectTheme(palette.key) })
+                            RadioButton(selected = selected, onClick = null)
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(palette.name, style = MaterialTheme.typography.bodyLarge)
