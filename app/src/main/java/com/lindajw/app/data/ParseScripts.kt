@@ -354,6 +354,7 @@ object ParseScripts {
         val query = """
 (function(){
   var tries=0;
+  function later(){ if(tries++<40) setTimeout(start,150); else finish(false); }
   function start(){
     var sel=document.querySelector('#xnxqid');
     var sel2=document.querySelector('#xqlb');
@@ -370,8 +371,10 @@ object ParseScripts {
     if(cat && !hasOpt(sel2,cat)) cat='';
     if(cat && sel2) sel2.value=cat;
     if(!cat&&sel2) cat=sel2.value;
-    if(!window.reloadTable){ if(tries++<40) setTimeout(start,150); else finish(false); return; }
-    window.reloadTable({tableId:'dataTable',searchId:'dataSearch',url:'/jsxsd/xsks/xsksap_list',curr:1,params:{xnxqid:term,xqlb:cat}});
+    if(!window.reloadTable||!sel){ later(); return; }
+    try{
+      window.reloadTable({tableId:'dataTable',searchId:'dataSearch',url:'/jsxsd/xsks/xsksap_list',curr:1,params:{xnxqid:term,xqlb:cat}});
+    }catch(e){ later(); }
   }
   start();
 })()

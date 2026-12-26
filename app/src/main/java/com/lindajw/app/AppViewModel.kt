@@ -668,23 +668,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             runCatching { parseExam(json) }
                 .onSuccess { data ->
-                    examLoading = false
+                    val complete = isPageCollectionComplete(json)
                     when {
                         data.isLogin -> {
+                            examLoading = false
                             examLoginExpired = true
                             if (exam == null) examError = "登录会话已失效，请点刷新重新登录"
                         }
                         data.error.isNotBlank() -> {
+                            examLoading = false
                             if (!silent || exam == null) examError = "考试数据获取失败：${data.error}"
                         }
+                        !complete && data.rows.isEmpty() -> {
+                            // 采集提前中止且无行时不判为空安排，先自动重试一次
+                            if (retryOnTimeout) {
+                                loadExams(term, category, retryOnTimeout = false, silent = silent)
+                            } else {
+                                examLoading = false
+                                if (exam == null) examError = "加载失败，请检查网络后重试"
+                            }
+                        }
                         data.rows.isEmpty() -> {
+                            examLoading = false
                             if (exam == null) {
                                 exam = data
                                 examFromCache = false
                             }
                         }
                         else -> {
-                            val complete = isPageCollectionComplete(json)
+                            examLoading = false
                             if (!complete && exam != null) return@onSuccess
                             exam = data
                             examFromCache = false
