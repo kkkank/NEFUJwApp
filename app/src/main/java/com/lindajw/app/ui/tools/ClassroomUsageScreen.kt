@@ -3,6 +3,7 @@ package com.lindajw.app.ui.tools
 import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,23 +16,30 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -46,13 +54,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lindajw.app.AppViewModel
 import com.lindajw.app.model.ClassroomColumn
 import com.lindajw.app.model.ClassroomFilters
@@ -65,6 +77,7 @@ import com.lindajw.app.ui.common.EmptyView
 import com.lindajw.app.ui.common.ErrorView
 import com.lindajw.app.ui.common.FilterChipsRow
 import com.lindajw.app.ui.common.LoadingView
+import com.lindajw.app.ui.common.OptionChip
 import com.lindajw.app.ui.common.PanelSurface
 import com.lindajw.app.ui.common.QueryStateNotices
 import com.lindajw.app.ui.common.SectionTitle
@@ -76,24 +89,31 @@ private val JC_OPTIONS = listOf(
     "0708" to "0708", "0910" to "0910", "1112" to "1112"
 )
 private val XQ_OPTIONS = listOf("1" to "一", "2" to "二", "3" to "三", "4" to "四", "5" to "五", "6" to "六", "7" to "日")
-
-private val COL_NAME_W = 104.dp
-private val COL_TYPE_W = 56.dp
-private val COL_SEAT_W = 48.dp
-private val COL_SLOT_W = 52.dp
-private val LEFT_FIXED_W = COL_NAME_W + COL_TYPE_W + COL_SEAT_W
-private val HEADER_DAY_H = 26.dp
-private val HEADER_SLOT_H = 30.dp
-private val ROW_H = 48.dp
-
-/** 单元格占用详情，仅驻留内存用于弹窗展示。 */
-private data class CellDetail(
-    val room: ClassroomRoom,
-    val column: ClassroomColumn,
-    val kinds: List<String>
+private val SORT_OPTIONS = listOf(
+    TermOption("default", "默认顺序"),
+    TermOption("free", "空闲优先"),
+    TermOption("seats", "座位优先"),
+    TermOption("name", "按名称")
 )
 
-/** 教室使用情况原生页：快捷筛选 + 更多条件 + 固定表头/首列占用矩阵 + 单元格详情。 */
+// 固定列按内容宽度收紧，给右侧时段列留出可视空间
+private val COL_NAME_W = 60.dp
+private val COL_TYPE_W = 48.dp
+private val COL_SEAT_W = 44.dp
+private val COL_SLOT_W = 44.dp
+private val LEFT_FIXED_W = COL_NAME_W + COL_TYPE_W + COL_SEAT_W
+private val HEADER_DAY_H = 26.dp
+private val HEADER_SLOT_H = 40.dp
+private val ROW_H = 48.dp
+
+private data class CellDetail(
+    val room: ClassroomRoom,
+    val columnIndex: Int,
+    val column: ClassroomColumn,
+    val kinds: List<String>,
+    val freeCount: Int
+)
+
 @Composable
 fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
     val options = vm.kbFormOptions
@@ -103,13 +123,26 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
     var draft by remember { mutableStateOf(vm.kbUsageFilters ?: options?.defaults) }
     var filterExpanded by remember { mutableStateOf(false) }
     var onlyAllFree by remember { mutableStateOf(false) }
+    var keyword by remember { mutableStateOf("") }
+    var sortKey by remember { mutableStateOf("default") }
+    var focusColumn by remember { mutableStateOf<Int?>(null) }
+    var focusRoom by remember { mutableStateOf<String?>(null) }
+    var highlightKind by remember { mutableStateOf<String?>(null) }
+    var onlyFocusFree by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
     var cellDetail by remember { mutableStateOf<CellDetail?>(null) }
+
+    LaunchedEffect(vm.kbUsageMatrix) {
+        focusColumn = null
+        focusRoom = null
+        onlyFocusFree = false
+        highlightKind = null
+        cellDetail = null
+    }
 
     LaunchedEffect(options) {
         if (draft == null && options != null) draft = vm.kbUsageFilters ?: options.defaults
     }
-    // 联动返回后清理失效的子选项
     LaunchedEffect(vm.kbAreaOptions, vm.kbBuildingOptions, vm.kbRoomOptions) {
         val d = draft ?: return@LaunchedEffect
         var next = d
@@ -187,7 +220,6 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
         val dirty = d != applied
         val matrix = vm.kbUsageMatrix
 
-        // 快捷筛选变更后立即查询，减少一次手动点击；下拉联动在后台并行刷新
         FilterChipsRow {
             val modeOptions = remember {
                 listOf(
@@ -237,6 +269,13 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
                 val reset = options.defaults
                 draft = reset
                 filterExpanded = false
+                onlyAllFree = false
+                keyword = ""
+                sortKey = "default"
+                focusColumn = null
+                focusRoom = null
+                onlyFocusFree = false
+                highlightKind = null
                 submitQuery(reset)
             }) { Text("重置") }
             Spacer(Modifier.weight(1f))
@@ -284,7 +323,6 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
             }
         }
 
-        // 按是否已有矩阵选择内联提示或 ErrorView
         if (matrix != null) {
             QueryStateNotices(
                 error = error,
@@ -305,35 +343,105 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
         } else if (matrix.rooms.isEmpty()) {
             EmptyView(matrix.notice ?: "当前筛选条件下暂无教室数据，可调整周次或筛选条件后重新查询")
         } else {
-            val shownRooms = if (onlyAllFree) matrix.rooms.filter { r -> r.cells.all { it.isEmpty() } } else matrix.rooms
+            val kw = keyword.trim()
             val allFreeCount = matrix.rooms.count { r -> r.cells.all { it.isEmpty() } }
+            val freeByColumn = matrix.columns.indices.map { j ->
+                matrix.rooms.count { r -> r.cells.getOrNull(j).orEmpty().isEmpty() }
+            }
+            val fc = focusColumn
+            val filtered = matrix.rooms.filter { r ->
+                (kw.isEmpty() || r.name.contains(kw, true) || r.jsbh.contains(kw, true)) &&
+                    (!onlyAllFree || r.cells.all { it.isEmpty() }) &&
+                    (fc == null || !onlyFocusFree || r.cells.getOrNull(fc).orEmpty().isEmpty())
+            }
+            val shownRooms = when (sortKey) {
+                "free" -> filtered.sortedByDescending { r -> r.cells.count { it.isEmpty() } }
+                "seats" -> filtered.sortedByDescending { r -> r.seats.toIntOrNull() ?: -1 }
+                "name" -> filtered.sortedBy { r -> r.name }
+                else -> filtered
+            }
+            val hasLocalFilter = kw.isNotEmpty() || onlyAllFree || onlyFocusFree ||
+                sortKey != "default" || focusColumn != null || focusRoom != null || highlightKind != null
+
+            fun clearLocalFilters() {
+                onlyAllFree = false
+                keyword = ""
+                sortKey = "default"
+                focusColumn = null
+                focusRoom = null
+                onlyFocusFree = false
+                highlightKind = null
+            }
 
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                FilterChipsRowCompact(
-                    selected = onlyAllFree,
-                    onToggle = { onlyAllFree = !onlyAllFree }
-                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LocalSearchField(keyword, { keyword = it }, Modifier.weight(1f))
+                    OptionChip("排序", SORT_OPTIONS, sortKey, { sortKey = it })
+                }
+                FilterChipsRow {
+                    FilterChip(
+                        selected = onlyAllFree,
+                        onClick = { onlyAllFree = !onlyAllFree },
+                        label = { Text("全时段空闲") }
+                    )
+                    if (focusColumn != null) {
+                        FilterChip(
+                            selected = onlyFocusFree,
+                            onClick = { onlyFocusFree = !onlyFocusFree },
+                            label = { Text("仅看此时段空闲") }
+                        )
+                    }
+                    if (hasLocalFilter) {
+                        TextButton(onClick = { clearLocalFilters() }) { Text("清除筛选") }
+                    }
+                }
+                val focusLabel = focusColumn?.let { idx ->
+                    matrix.columns.getOrNull(idx)?.let { c ->
+                        "${c.dayLabel} ${c.sectionLabel} · 空闲 ${freeByColumn.getOrNull(idx) ?: 0} 间"
+                    }
+                }
                 Text(
-                    "共 ${matrix.rooms.size} 间 · 全部时段空闲 $allFreeCount 间${if (onlyAllFree) " · 当前仅显示空闲 ${shownRooms.size} 间" else ""} · 点击色块查看占用详情",
+                    if (focusLabel != null) "已聚焦 $focusLabel · 再点表头取消"
+                    else "共 ${matrix.rooms.size} 间 · 全时段空闲 $allFreeCount 间${if (shownRooms.size != matrix.rooms.size) " · 显示 ${shownRooms.size} 间" else ""}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                LegendRow()
+                LegendRow(
+                    selectedKind = highlightKind,
+                    onToggle = { highlightKind = if (highlightKind == it) null else it }
+                )
             }
 
             if (matrix.columns.isEmpty()) {
                 EmptyView("当前条件下没有可展示的时段，请调整周次或节次")
             } else if (shownRooms.isEmpty()) {
-                EmptyView("当前条件下没有全部时段空闲的教室")
+                EmptyView(if (hasLocalFilter) "没有符合本地筛选的教室" else "当前条件下暂无教室数据")
             } else {
                 ClassroomMatrixTable(
                     matrix = matrix,
                     rooms = shownRooms,
-                    onCellClick = { room, col, kinds ->
-                        cellDetail = CellDetail(room, col, kinds)
+                    freeByColumn = freeByColumn,
+                    focusColumn = focusColumn,
+                    focusRoom = focusRoom,
+                    highlightKind = highlightKind,
+                    onColumnClick = { idx ->
+                        focusColumn = if (focusColumn == idx) {
+                            onlyFocusFree = false
+                            null
+                        } else idx
+                    },
+                    onRowClick = { room ->
+                        focusRoom = if (focusRoom == room.jsbh) null else room.jsbh
+                    },
+                    onCellClick = { room, col, kinds, idx ->
+                        cellDetail = CellDetail(room, idx, col, kinds, freeByColumn.getOrNull(idx) ?: 0)
                     }
                 )
             }
@@ -341,15 +449,26 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
     }
 
     cellDetail?.let { detail ->
-        CellDetailSheet(detail, onDismiss = { cellDetail = null })
+        CellDetailSheet(
+            detail,
+            onDismiss = { cellDetail = null },
+            onOnlyFreeAtColumn = {
+                focusColumn = detail.columnIndex
+                onlyFocusFree = true
+                cellDetail = null
+            }
+        )
     }
 }
 
-/** 单元格占用详情弹窗：展示教室、时段与全部占用类型。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CellDetailSheet(detail: CellDetail, onDismiss: () -> Unit) {
-    val (room, col, kinds) = detail
+private fun CellDetailSheet(
+    detail: CellDetail,
+    onDismiss: () -> Unit,
+    onOnlyFreeAtColumn: () -> Unit
+) {
+    val (room, _, col, kinds, freeCount) = detail
     val timeRange = listOf(col.kssj, col.jssj).filter { it.isNotBlank() }.joinToString("-")
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -402,8 +521,17 @@ private fun CellDetailSheet(detail: CellDetail, onDismiss: () -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "该时段共 $freeCount 间空闲",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOnlyFreeAtColumn, modifier = Modifier.weight(1f)) {
+                    Text("仅看此时段空闲")
+                }
                 TextButton(onClick = onDismiss) { Text("关闭") }
             }
         }
@@ -425,15 +553,25 @@ private fun kindColors(kind: String): Pair<Color, Color> {
 }
 
 @Composable
-private fun LegendRow() {
+private fun LegendRow(selectedKind: String?, onToggle: (String) -> Unit) {
     Row(
         Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ClassroomKind.PRIORITY.forEach { kind ->
             val (bg, fg) = kindColors(kind)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            val selected = selectedKind == kind
+            val dimmed = selectedKind != null && !selected
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .then(if (selected) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
+                    .clickable { onToggle(kind) }
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .then(if (dimmed) Modifier.alpha(0.45f) else Modifier),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     Modifier.width(16.dp).height(14.dp).clip(MaterialTheme.shapes.extraSmall).background(bg),
                     contentAlignment = Alignment.Center
@@ -446,17 +584,32 @@ private fun LegendRow() {
 }
 
 @Composable
-private fun FilterChipsRowCompact(selected: Boolean, onToggle: () -> Unit) {
-    FilterChip(
-        selected = selected,
-        onClick = onToggle,
-        label = { Text("仅看全时段空闲教室") },
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-        )
+private fun LocalSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val focusManager = LocalFocusManager.current
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = { Text("搜索教室", style = MaterialTheme.typography.bodySmall) },
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodySmall,
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+        trailingIcon = {
+            if (value.isNotEmpty()) {
+                IconButton(onClick = {
+                    focusManager.clearFocus()
+                    onValueChange("")
+                }) {
+                    Icon(Icons.Filled.Close, contentDescription = "清空搜索", modifier = Modifier.size(16.dp))
+                }
+            }
+        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+        modifier = modifier
     )
 }
 
@@ -498,7 +651,6 @@ private fun FilterDetailPanel(
                 }
                 EffectiveFilterChip("所属单位", options.units, draft.yx, labelPrefix = "所属单位") { v -> onChange(draft.copy(yx = v), false, false, false) }
             }
-            // 按「标签 + 比较符 + 数值输入框」顺序同行排布
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -601,39 +753,54 @@ private fun pickDate(context: android.content.Context, current: String, onPicked
     ).show()
 }
 
-/**
- * 占用矩阵：表头固定在顶部、教室信息列固定在左侧，时段列横向滚动；
- * 左右两个纵向列表共享 LazyListState。
- */
 @Composable
 private fun ColumnScope.ClassroomMatrixTable(
     matrix: ClassroomMatrix,
     rooms: List<ClassroomRoom>,
-    onCellClick: (ClassroomRoom, ClassroomColumn, List<String>) -> Unit
+    freeByColumn: List<Int>,
+    focusColumn: Int?,
+    focusRoom: String?,
+    highlightKind: String?,
+    onColumnClick: (Int) -> Unit,
+    onRowClick: (ClassroomRoom) -> Unit,
+    onCellClick: (ClassroomRoom, ClassroomColumn, List<String>, Int) -> Unit
 ) {
     val cols = matrix.columns
     val slotWidth = COL_SLOT_W * cols.size
-    val headerBg = MaterialTheme.colorScheme.surfaceContainerLow
-    val lineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    val scheme = MaterialTheme.colorScheme
+    val headerBg = scheme.surfaceContainerLow
+    val lineColor = scheme.outlineVariant.copy(alpha = 0.6f)
     val hScroll = rememberScrollState()
     val listState = rememberLazyListState()
+    val cellTextStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)
+
+    LaunchedEffect(matrix) {
+        hScroll.scrollTo(0)
+        listState.scrollToItem(0)
+    }
 
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .weight(1f)
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         val rightWidth = (maxWidth - LEFT_FIXED_W).coerceAtLeast(0.dp)
         Column(Modifier.fillMaxSize()) {
-            // 固定表头：左侧教室信息 + 右侧与时段共享横向滚动位置
             Row(Modifier.fillMaxWidth().background(headerBg)) {
-                Column(
+                Row(
                     Modifier.width(LEFT_FIXED_W).height(HEADER_DAY_H + HEADER_SLOT_H),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("教室 / 类型 / 座位", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                    Box(Modifier.width(COL_NAME_W).padding(horizontal = 3.dp)) {
+                        Text("教室", style = cellTextStyle, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(Modifier.width(COL_TYPE_W).padding(horizontal = 1.dp)) {
+                        Text("类型", style = cellTextStyle, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(Modifier.width(COL_SEAT_W).padding(horizontal = 1.dp)) {
+                        Text("座位", style = cellTextStyle, fontWeight = FontWeight.SemiBold)
+                    }
                 }
                 Box(Modifier.width(rightWidth).horizontalScroll(hScroll)) {
                     Column(Modifier.width(slotWidth)) {
@@ -650,9 +817,34 @@ private fun ColumnScope.ClassroomMatrixTable(
                             }
                         }
                         Row(Modifier.height(HEADER_SLOT_H), verticalAlignment = Alignment.CenterVertically) {
-                            cols.forEach { c ->
-                                Box(Modifier.width(COL_SLOT_W), contentAlignment = Alignment.Center) {
-                                    Text(c.sectionLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            cols.forEachIndexed { j, c ->
+                                val selected = focusColumn == j
+                                Column(
+                                    Modifier
+                                        .width(COL_SLOT_W)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .then(if (selected) Modifier.background(scheme.primaryContainer) else Modifier)
+                                        .clickable { onColumnClick(j) }
+                                        .padding(vertical = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        c.sectionLabel,
+                                        style = cellTextStyle,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "空${freeByColumn.getOrNull(j) ?: 0}",
+                                        style = cellTextStyle,
+                                        color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -662,7 +854,6 @@ private fun ColumnScope.ClassroomMatrixTable(
             HorizontalDivider(color = lineColor)
 
             Row(Modifier.fillMaxSize()) {
-                // 左侧固定教室信息列
                 LazyColumn(
                     modifier = Modifier.width(LEFT_FIXED_W),
                     state = listState,
@@ -670,26 +861,34 @@ private fun ColumnScope.ClassroomMatrixTable(
                 ) {
                     items(rooms.size) { i ->
                         val room = rooms[i]
+                        val rowBg = when {
+                            focusRoom == room.jsbh -> scheme.primaryContainer.copy(alpha = 0.35f)
+                            i % 2 == 1 -> scheme.surfaceContainerLowest.copy(alpha = 0.45f)
+                            else -> Color.Transparent
+                        }
                         Column {
                             Row(
-                                Modifier.fillMaxWidth().height(ROW_H),
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(ROW_H)
+                                    .background(rowBg)
+                                    .clickable { onRowClick(room) },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(Modifier.width(COL_NAME_W).padding(horizontal = 4.dp)) {
-                                    Text(room.name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Box(Modifier.width(COL_NAME_W).padding(horizontal = 3.dp)) {
+                                    Text(room.name, style = cellTextStyle, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
-                                Box(Modifier.width(COL_TYPE_W).padding(horizontal = 2.dp)) {
-                                    Text(room.roomType, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Box(Modifier.width(COL_TYPE_W).padding(horizontal = 1.dp)) {
+                                    Text(room.roomType, style = cellTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                Box(Modifier.width(COL_SEAT_W).padding(horizontal = 2.dp)) {
-                                    Text(room.seats, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Box(Modifier.width(COL_SEAT_W).padding(horizontal = 1.dp)) {
+                                    Text(room.seats, style = cellTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             HorizontalDivider(color = lineColor.copy(alpha = 0.5f))
                         }
                     }
                 }
-                // 右侧时段占用格
                 Box(Modifier.width(rightWidth).horizontalScroll(hScroll)) {
                     LazyColumn(
                         modifier = Modifier.width(slotWidth),
@@ -698,9 +897,14 @@ private fun ColumnScope.ClassroomMatrixTable(
                     ) {
                         items(rooms.size) { i ->
                             val room = rooms[i]
+                            val rowBg = when {
+                                focusRoom == room.jsbh -> scheme.primaryContainer.copy(alpha = 0.35f)
+                                i % 2 == 1 -> scheme.surfaceContainerLowest.copy(alpha = 0.45f)
+                                else -> Color.Transparent
+                            }
                             Column {
                                 Row(
-                                    Modifier.fillMaxWidth().height(ROW_H),
+                                    Modifier.fillMaxWidth().height(ROW_H).background(rowBg),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     cols.forEachIndexed { j, col ->
@@ -709,16 +913,27 @@ private fun ColumnScope.ClassroomMatrixTable(
                                         val (bg, fg) = if (primary != null) {
                                             kindColors(primary)
                                         } else {
-                                            MaterialTheme.colorScheme.surfaceContainerLowest to MaterialTheme.colorScheme.onSurfaceVariant
+                                            scheme.surfaceContainerLowest to scheme.onSurfaceVariant
                                         }
+                                        val focused = focusColumn == j || highlightKind == primary && primary != null
+                                        val dimmed = (focusColumn != null && focusColumn != j) ||
+                                            (focusRoom != null && focusRoom != room.jsbh) ||
+                                            (highlightKind != null && primary != highlightKind)
+                                        val cellShape = RoundedCornerShape(4.dp)
                                         Box(
                                             Modifier
                                                 .padding(horizontal = 1.dp, vertical = 3.dp)
                                                 .width(COL_SLOT_W - 2.dp)
                                                 .height(ROW_H - 6.dp)
-                                                .clip(RoundedCornerShape(4.dp))
+                                                .clip(cellShape)
                                                 .background(bg)
-                                                .clickable { onCellClick(room, col, cell) },
+                                                .then(
+                                                    if (focused) Modifier.border(1.5.dp, scheme.primary, cellShape)
+                                                    else if (primary == null) Modifier.border(1.dp, lineColor.copy(alpha = 0.45f), cellShape)
+                                                    else Modifier
+                                                )
+                                                .clickable { onCellClick(room, col, cell, j) }
+                                                .alpha(if (dimmed) 0.3f else 1f),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             if (primary != null) {
@@ -742,7 +957,6 @@ private fun ColumnScope.ClassroomMatrixTable(
     }
 }
 
-/** 仅展示有非空取值的筛选下拉，仅「全部」一项时隐藏。 */
 @Composable
 private fun EffectiveFilterChip(
     fallbackLabel: String,
