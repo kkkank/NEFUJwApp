@@ -12,9 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -38,14 +38,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lindajw.app.AppViewModel
+import com.lindajw.app.data.AppLog
 import com.lindajw.app.data.AppSettings
 import com.lindajw.app.data.AutoLoginHelper
+import com.lindajw.app.data.SameOriginBridge
 import com.lindajw.app.data.UpdateChecker
 import com.lindajw.app.data.UpdateInfo
+import com.lindajw.app.data.AcademicApi
 import com.lindajw.app.data.WebLoader
 import com.lindajw.app.ui.exam.ExamScreen
 import com.lindajw.app.ui.home.HomeScreen
 import com.lindajw.app.ui.login.LoginScreen
+import com.lindajw.app.ui.notice.NoticeScreen
 import com.lindajw.app.ui.tools.Tool
 import com.lindajw.app.ui.tools.ToolsScreen
 
@@ -55,9 +59,11 @@ fun AppRoot() {
     var showManualLogin by rememberSaveable { mutableStateOf(false) }
     var currentTool by remember { mutableStateOf<Tool?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var noticeOpen by remember { mutableStateOf(false) }
     var loginKey by remember { mutableIntStateOf(0) }
     var startupGate by remember { mutableIntStateOf(0) }
-    var mainTab by rememberSaveable { mutableIntStateOf(0) }
+    // 每次进入应用都回到主页，不恢复上次停留的 Tab
+    var mainTab by remember { mutableIntStateOf(0) }
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     val vm: AppViewModel = viewModel()
 
@@ -80,9 +86,11 @@ fun AppRoot() {
 
     /**
      * 后台自动登录：成功后刷新数据并执行被搁置的操作。
+     * 当前线路超时或异常时切换到另一条线路重试一次，切换后所有请求都按新线路地址发起。
      * @param startup 启动场景：缓存为当前学年则只从缓存恢复；会话失效重登传 false，始终联网刷新。
+     * @param allowRouteSwitch 是否允许失败后切换线路重试
      */
-    fun backgroundAutoLogin(startup: Boolean = false) {
+    fun backgroundAutoLogin(startup: Boolean = false, allowRouteSwitch: Boolean = true) {
         val accounts = AppSettings.accounts.value
         if (accounts.isEmpty()) {
             showLogin()
@@ -101,10 +109,17 @@ fun AppRoot() {
                 showManualLogin = false
                 pending?.invoke()
             },
-            onFailure = { msg ->
+            onFailure = { msg, retryable ->
                 vm.clearSessionExpired()
-                // 本地有缓存时保留缓存课表，教务故障不打断离线查看
-                if (vm.hasCachedTimetable()) {
+                if (retryable && allowRouteSwitch) {
+                    val switched = !WebLoader.webVpnRoute
+                    AppLog.event(message = "自动登录失败触发换线：${if (switched) "直连->WebVPN" else "WebVPN->直连"}")
+                    AppSettings.setWebVpnRoute(switched)
+                    SameOriginBridge.clearSession()
+                    toast("自动登录失败：$msg，已切换至${if (switched) "WebVPN" else "直连"}线路重试")
+                    backgroundAutoLogin(startup = startup, allowRouteSwitch = false)
+                } else if (vm.hasCachedTimetable()) {
+                    // 本地有缓存时保留缓存课表，教务故障不打断离线查看
                     toast("自动登录未成功：$msg，当前显示缓存课表，可在设置中重新登录")
                 } else {
                     toast("自动登录未成功：$msg，请手动登录")
@@ -120,21 +135,17 @@ fun AppRoot() {
             showLogin()
             return@LaunchedEffect
         }
-        val allowAuto = AppSettings.canAutoLogin()
         if (!vm.isNetworkAvailable()) return@LaunchedEffect
-        if (allowAuto) {
-            backgroundAutoLogin(startup = true)
-            return@LaunchedEffect
-        }
-        WebLoader.checkLoggedIn(context) { ok ->
-            when (ok) {
-                true -> {
-                    showManualLogin = false
-                    vm.markLoginVerified()
-                    if (!vm.isCachedTimetableCurrentYear()) vm.loadTimetable()
-                }
-                false -> showLogin()
-                null -> { /* 保持现状 */ }
+        // 已有登录态时直接复用会话
+        AutoLoginHelper.checkSession(context) { loggedIn ->
+            if (loggedIn) {
+                showManualLogin = false
+                vm.resetForRelogin()
+                if (vm.isCachedTimetableCurrentYear()) vm.initTimetable() else vm.loadTimetable()
+            } else if (AppSettings.canAutoLogin()) {
+                backgroundAutoLogin(startup = true)
+            } else {
+                showLogin()
             }
         }
     }
@@ -166,13 +177,14 @@ fun AppRoot() {
                     pending?.invoke()
                 },
                 onBack = {
-                    // 放弃登录时丢弃搁置的动作，避免下次登录成功后意外重放
+                    // 放弃登录时丢弃搁置的动作
                     vm.consumePendingLoginAction()
                     vm.clearSessionExpired()
                     // 返回课表主页并清除可能打开的工具/设置页，恢复底部导航栏
                     mainTab = 0
                     currentTool = null
                     settingsOpen = false
+                    noticeOpen = false
                     showManualLogin = false
                 }
             )
@@ -185,7 +197,10 @@ fun AppRoot() {
             onToolChange = { currentTool = it },
             settingsOpen = settingsOpen,
             onSettingsChange = { settingsOpen = it },
-            onLoginRequest = { showLogin() }
+            noticeOpen = noticeOpen,
+            onNoticeChange = { noticeOpen = it },
+            onLoginRequest = { vm.relogin { showLogin() } },
+            onLogoutRequest = { vm.logout { showLogin() } }
         )
     }
 
@@ -228,23 +243,33 @@ fun MainScaffold(
     onToolChange: (Tool?) -> Unit,
     settingsOpen: Boolean,
     onSettingsChange: (Boolean) -> Unit,
-    onLoginRequest: () -> Unit
+    noticeOpen: Boolean,
+    onNoticeChange: (Boolean) -> Unit,
+    onLoginRequest: () -> Unit,
+    onLogoutRequest: () -> Unit
 ) {
 
     LaunchedEffect(Unit) {
         vm.initTimetable()
     }
 
+    // 登录态确认后静默读取首页通知数量，用于主页铃铛角标
+    LaunchedEffect(vm.loginVerifiedAt) {
+        if (vm.loginVerifiedAt > 0L && !vm.sessionExpired) {
+            vm.loadNotices()
+        }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            // 进入工具网页或设置页后隐藏底部导航，返回列表后恢复
-            if (currentTool == null && !settingsOpen) {
+            // 进入「我的」子网页、设置页或通知页后隐藏底部导航，返回列表后恢复
+            if (currentTool == null && !settingsOpen && !noticeOpen) {
                 NavigationBar {
                     val items = listOf(
                         Triple("主页", Icons.Filled.Home, 0),
                         Triple("考试", Icons.Filled.DateRange, 1),
-                        Triple("工具", Icons.Filled.Build, 2)
+                        Triple("我的", Icons.Filled.Person, 2)
                     )
                     items.forEach { (label, icon, index) ->
                         NavigationBarItem(
@@ -259,16 +284,18 @@ fun MainScaffold(
         }
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
-            when (tab) {
-                0 -> HomeScreen(vm)
-                1 -> ExamScreen(vm)
+            when {
+                noticeOpen -> NoticeScreen(vm, onClose = { onNoticeChange(false) })
+                tab == 0 -> HomeScreen(vm, onNoticeClick = { onNoticeChange(true) })
+                tab == 1 -> ExamScreen(vm)
                 else -> ToolsScreen(
                     vm = vm,
                     currentTool = currentTool,
                     onToolChange = onToolChange,
                     settingsOpen = settingsOpen,
                     onSettingsChange = onSettingsChange,
-                    onLoginRequest = onLoginRequest
+                    onLoginRequest = onLoginRequest,
+                    onLogoutRequest = onLogoutRequest
                 )
             }
         }

@@ -5,15 +5,23 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,16 +30,19 @@ import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -46,14 +57,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import com.lindajw.app.ui.common.PanelDivider
+import com.lindajw.app.ui.common.PanelRow
+import com.lindajw.app.ui.common.PanelSurface
+import com.lindajw.app.ui.common.SectionTitle
 import androidx.compose.ui.zIndex
-import com.lindajw.app.ui.common.CaptionText
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lindajw.app.AppViewModel
@@ -61,10 +78,11 @@ import com.lindajw.app.data.AppSettings
 import com.lindajw.app.data.GrabberSettings
 import com.lindajw.app.data.UserScriptStore
 import com.lindajw.app.data.WebLoader
+import com.lindajw.app.model.StudentProfile
 import com.lindajw.app.ui.settings.SettingsScreen
 import org.json.JSONObject
 
-/** 抢课入口的单色闪电矢量，由 Icon 按 LocalContentColor 着色以匹配顶栏图标。 */
+/** 抢课入口图标。 */
 internal val GrabberIcon: ImageVector = ImageVector.Builder(
     name = "CourseGrabber",
     defaultWidth = 24.dp,
@@ -99,25 +117,23 @@ data class Tool(
     val requiresLogin: Boolean = true
 )
 
-/** 网页版教务主页：完整桌面站点，沿用 WebView Cookie。 */
 private const val FULL_WEB_HOME_PATH = "/jsxsd/framework/xsMainV.htmlx"
-
-/** 课程成绩查询：已原生化，工具项进入原生页面而非 WebView。 */
-private const val COURSE_SCORE_PATH = "/jsxsd/kscj/cjcx_frm"
-/** 培养方案：已原生化。 */
 private const val TRAINING_PLAN_PATH = "/jsxsd/pyfa/pyfa_query"
-/** 学生选课中心：注入抢课引擎并提供原生控制面板入口。 */
 private const val SELECT_CENTER_PATH = "/jsxsd/xsxk/xklc_list"
 private const val CLASSROOM_USAGE_PATH = "/jsxsd/kbxx/jsjy_query"
+private const val COURSE_OFFERING_PATH = "/jsxsd/xkgl/kkkcxxQuery"
 
-private val TOOLS = listOf(
-    Tool("网页版教务系统", "在应用内访问完整教务系统", FULL_WEB_HOME_PATH, Icons.Filled.Home),
-    Tool("课程成绩查询", "按课程筛选成绩与绩点", COURSE_SCORE_PATH, Icons.Filled.Star, requiresLogin = false),
-    Tool("培养方案", "查看专业培养方案", TRAINING_PLAN_PATH, Icons.AutoMirrored.Filled.List, requiresLogin = false),
-    Tool("学生选课中心", "查看选课轮次并进入选课", SELECT_CENTER_PATH, Icons.Filled.Create),
-    Tool("教室使用情况", "按周次或日期查询教室空闲与占用", CLASSROOM_USAGE_PATH, Icons.Filled.Place),
-    Tool("应用设置", "自动登录与主题色", "", Icons.Filled.Settings)
+/** 教务功能入口。 */
+private val ACADEMIC_TOOLS = listOf(
+    Tool("网页版教务系统", "完整教务网页", FULL_WEB_HOME_PATH, Icons.Filled.Home),
+    Tool("教学执行计划", "专业教学执行计划", TRAINING_PLAN_PATH, Icons.AutoMirrored.Filled.List, requiresLogin = false),
+    Tool("开课课程信息查询", "按学期、院系、课程筛选", COURSE_OFFERING_PATH, Icons.Filled.Search),
+    Tool("学生选课中心", "选课轮次与选课入口", SELECT_CENTER_PATH, Icons.Filled.Create),
+    Tool("教室使用情况", "按周次或日期查询教室占用", CLASSROOM_USAGE_PATH, Icons.Filled.Place)
 )
+
+/** 应用管理入口。 */
+private val SETTINGS_TOOL = Tool("应用设置", "账号、线路与主题", "", Icons.Filled.Settings)
 
 @Composable
 fun ToolsScreen(
@@ -126,18 +142,16 @@ fun ToolsScreen(
     onToolChange: (Tool?) -> Unit,
     settingsOpen: Boolean,
     onSettingsChange: (Boolean) -> Unit,
-    onLoginRequest: () -> Unit = {}
+    onLoginRequest: () -> Unit = {},
+    onLogoutRequest: () -> Unit = {}
 ) {
     val tool = currentTool
     when {
         settingsOpen -> SettingsScreen(
             vm = vm,
             onBack = { onSettingsChange(false) },
-            onLoginRequest = onLoginRequest
-        )
-        tool?.path == COURSE_SCORE_PATH -> CourseScoreScreen(
-            vm = vm,
-            onClose = { onToolChange(null) }
+            onLoginRequest = onLoginRequest,
+            onLogoutRequest = onLogoutRequest
         )
         tool?.path == TRAINING_PLAN_PATH -> TrainingPlanScreen(
             vm = vm,
@@ -147,63 +161,235 @@ fun ToolsScreen(
             vm = vm,
             onClose = { onToolChange(null) }
         )
+        tool?.path == COURSE_OFFERING_PATH -> CourseOfferingScreen(
+            vm = vm,
+            onClose = { onToolChange(null) }
+        )
         tool != null -> ToolWebView(
             tool,
             vm = vm,
             onClose = { onToolChange(null) }
         )
-        else -> ToolsList(onOpen = { item ->
-            if (item.path.isBlank()) {
-                onSettingsChange(true)
-            } else {
-                // 原生缓存页允许离线进入，网页功能需先确认登录态并在登录后重放打开动作
-                if (item.requiresLogin) vm.requireLoginThen { onToolChange(item) }
-                else onToolChange(item)
+        else -> ProfileList(
+            vm = vm,
+            onLoginRequest = onLoginRequest,
+            onOpen = { item ->
+                if (item.path.isBlank()) {
+                    onSettingsChange(true)
+                } else {
+                    // 原生缓存页允许离线进入，网页功能需先确认登录态并在登录后重放打开动作
+                    if (item.requiresLogin) vm.requireLoginThen { onToolChange(item) }
+                    else onToolChange(item)
+                }
             }
-        })
+        )
     }
 }
 
+/** 「我的」页。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ToolsList(onOpen: (Tool) -> Unit) {
+private fun ProfileList(
+    vm: AppViewModel,
+    onLoginRequest: () -> Unit,
+    onOpen: (Tool) -> Unit
+) {
+    val currentAccount = AppSettings.accounts.value
+        .firstOrNull { it.account == AppSettings.lastAccount.value }
+        ?.account.orEmpty()
+    val loggedIn = !vm.sessionExpired && vm.loginVerifiedAt > 0L
+
+    LaunchedEffect(loggedIn) {
+        if (loggedIn) vm.requireLoginThen { vm.loadStudentProfile() }
+    }
+
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(title = { Text("工具") })
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(TOOLS, key = { it.title }) { tool ->
-                Card(
-                    onClick = { onOpen(tool) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                ) {
-                    Row(
-                        Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Icon(
-                                tool.icon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(10.dp).size(22.dp)
-                            )
-                        }
-                        Column(Modifier.padding(start = 12.dp)) {
-                            Text(tool.title, style = MaterialTheme.typography.titleMedium)
-                            CaptionText(tool.desc)
-                        }
-                    }
-                }
+        TopAppBar(
+            title = {
+                Text(
+                    "我的",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                ProfileHeader(
+                    account = currentAccount,
+                    profile = vm.studentProfile,
+                    profileLoading = vm.studentProfileLoading,
+                    loggedIn = loggedIn,
+                    onLoginRequest = onLoginRequest
+                )
+            }
+            item {
+                SectionTitle("教务功能")
+                Spacer(Modifier.height(8.dp))
+                ProfileGroup(ACADEMIC_TOOLS, onOpen = onOpen)
+            }
+            item {
+                SectionTitle("应用")
+                Spacer(Modifier.height(8.dp))
+                ProfileGroup(listOf(SETTINGS_TOOL), onOpen = onOpen)
             }
         }
     }
 }
 
-/** 高度修复：解除 html/body 及表格父链的高度限制与裁剪，让内容撑开文档。 */
+/** 个人信息卡片：数据取自教务学籍卡片，仅驻留内存。 */
+@Composable
+private fun ProfileHeader(
+    account: String,
+    profile: StudentProfile?,
+    profileLoading: Boolean,
+    loggedIn: Boolean,
+    onLoginRequest: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val displayName = profile?.name.orBlankFallback(account)
+    val infoRows = listOf(
+        "学号" to profile?.studentId.orEmpty(),
+        "学院" to profile?.college.orEmpty(),
+        "专业" to profile?.major.orEmpty(),
+        "班级" to profile?.className.orEmpty(),
+        "学制" to profile?.studyLength.orEmpty()
+    ).filter { it.second.isNotBlank() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Brush.linearGradient(listOf(scheme.primary, scheme.primary.copy(alpha = 0.86f))))
+    ) {
+        Box(
+            Modifier.align(Alignment.TopEnd).offset(x = 24.dp, y = (-28).dp)
+                .size(120.dp).clip(CircleShape)
+                .background(scheme.onPrimary.copy(alpha = 0.08f))
+        )
+        Box(
+            Modifier.align(Alignment.BottomStart).offset(x = (-30).dp, y = 26.dp)
+                .size(90.dp).clip(CircleShape)
+                .background(scheme.onPrimary.copy(alpha = 0.06f))
+        )
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.onPrimary.copy(alpha = 0.18f)
+                ) {
+                    Icon(
+                        Icons.Filled.Person,
+                        contentDescription = null,
+                        tint = scheme.onPrimary,
+                        modifier = Modifier.padding(13.dp).size(30.dp)
+                    )
+                }
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Text(
+                        if (displayName.isBlank()) "未登录" else displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(7.dp).clip(CircleShape)
+                                .background(
+                                    if (loggedIn) scheme.onPrimary
+                                    else scheme.onPrimary.copy(alpha = 0.5f)
+                                )
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (loggedIn) "已登录" else "未登录",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onPrimary.copy(alpha = 0.9f)
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onLoginRequest,
+                    modifier = Modifier.padding(start = 8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.onPrimary),
+                    border = BorderStroke(1.dp, scheme.onPrimary.copy(alpha = 0.55f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        "重新登录",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+            if (infoRows.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = scheme.onPrimary.copy(alpha = 0.2f), thickness = 1.dp)
+                Spacer(Modifier.height(10.dp))
+                infoRows.forEach { (label, value) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                        Text(
+                            "$label：",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onPrimary.copy(alpha = 0.75f)
+                        )
+                        Text(
+                            value,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else if (loggedIn) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    if (profileLoading) "正在读取个人信息…" else if (account.isNotBlank()) "账号：$account" else "",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onPrimary.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+private fun String?.orBlankFallback(fallback: String): String =
+    this?.trim().orEmpty().ifBlank { fallback }
+
+/** 分组列表容器。 */
+@Composable
+private fun ProfileGroup(tools: List<Tool>, onOpen: (Tool) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    PanelSurface {
+        tools.forEachIndexed { index, tool ->
+            if (index > 0) PanelDivider()
+            val isSettings = tool.path.isBlank()
+            PanelRow(
+                title = tool.title,
+                subtitle = tool.desc,
+                icon = tool.icon,
+                iconContainer = if (isSettings) scheme.secondaryContainer else scheme.primaryContainer,
+                iconTint = if (isSettings) scheme.onSecondaryContainer else scheme.onPrimaryContainer,
+                showChevron = true,
+                onClick = { onOpen(tool) }
+            )
+        }
+    }
+}
+
+/** 解除 html/body 与表格父链的高度限制。 */
 private val HEIGHT_FIX_JS = """
 (function(){
   var css = ''
@@ -236,7 +422,7 @@ private val HEIGHT_FIX_JS = """
 })()
 """.trimIndent()
 
-/** 宽度修复：把全宽容器撑到 innerWidth，使页面铺满视口。 */
+/** 全宽容器撑至 innerWidth。 */
 private val WIDTH_FIX_JS = """
 (function(){
   try{
@@ -268,7 +454,7 @@ private val DESKTOP_ENV_JS = """
 })()
 """.trimIndent()
 
-/** 主页框架修复：把根容器撑到视口高度，仅在存在 #person 框架时注入。 */
+/** 存在 #person 框架时把根容器撑至视口高度。 */
 private val HOME_FRAME_FIX_JS = """
 (function(){
   if (!document.getElementById('person')) return;
@@ -378,13 +564,13 @@ private val SESSION_JSON_JS = """
 (function(){var t=(document.body&&document.body.innerText||'').trim();return t.indexOf('"flag1"')>=0&&t.indexOf('"msgContent"')>=0;})()
 """.trimIndent()
 
-/** 布局修复轮询句柄，供销毁 WebView 时撤销尚未执行的定时任务。 */
+/** 布局注入轮询句柄，销毁 WebView 时撤销定时任务。 */
 private class LayoutPoll {
     var active = false
     var task: Runnable? = null
 }
 
-/** 应用内浏览器：WebView 配置、缩放与 CSS 布局修复。 */
+/** 应用内浏览器：WebView 配置、缩放与布局注入。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -394,10 +580,11 @@ private fun ToolWebView(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val route = AppSettings.webVpnRoute.value
     var canGoBack by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
-    var loginFormDetected by remember(tool.path) { mutableStateOf(false) }
-    var sessionJsonHandled by remember(tool.path) { mutableStateOf(false) }
+    var loginFormDetected by remember(tool.path, route) { mutableStateOf(false) }
+    var sessionJsonHandled by remember(tool.path, route) { mutableStateOf(false) }
     var showScriptManager by remember { mutableStateOf(false) }
     var showPageSource by remember { mutableStateOf(false) }
     var showGrabber by remember { mutableStateOf(false) }
@@ -405,9 +592,9 @@ private fun ToolWebView(
     val developerMode by AppSettings.developerMode
     val isFullWeb = tool.path == FULL_WEB_HOME_PATH
     val isSelectCenter = tool.path == SELECT_CENTER_PATH
-    val layoutPoll = remember(tool.path) { LayoutPoll() }
+    val layoutPoll = remember(tool.path, route) { LayoutPoll() }
 
-    val webView = remember(tool.path) {
+    val webView = remember(tool.path, route) {
         WebView(context.applicationContext).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -434,12 +621,12 @@ private fun ToolWebView(
                         view.evaluateJavascript(LOGIN_FORM_JS) { result ->
                             if (!loginFormDetected && result?.trim() == "true") {
                                 loginFormDetected = true
-                                // 会话失效时清缓存并强制校验，登录后由 pending 动作重载当前页
+                                // 会话失效时清缓存并强制校验
                                 vm.requireLoginAfterSessionLoss { view.reload() }
                             }
                         }
                     }
-                    // 会话失效裸 JSON 同样走登录流程；只处理一次防循环
+                    // 会话失效裸 JSON 走登录流程，仅处理一次
                     if (!sessionJsonHandled) {
                         view.evaluateJavascript(SESSION_JSON_JS) { result ->
                             if (!sessionJsonHandled && result?.trim() == "true") {
@@ -492,7 +679,7 @@ private fun ToolWebView(
         }
     }
 
-    // 总开关切换后立即生效：开启时补注入引擎，关闭时停止查询并收起面板
+    // 开关切换时同步注入或停止抢课引擎
     LaunchedEffect(isSelectCenter, grabberEnabled) {
         if (!isSelectCenter) return@LaunchedEffect
         if (grabberEnabled) {
@@ -522,12 +709,20 @@ private fun ToolWebView(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             TopAppBar(
-                // 固定绘制层级，避免 WebView 首帧白底覆盖顶栏
+                // 固定绘制层级
                 modifier = Modifier.zIndex(1f),
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 ),
-                title = { Text(tool.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Text(
+                        tool.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = { if (canGoBack) webView.goBack() else onClose() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")

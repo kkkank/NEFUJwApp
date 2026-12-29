@@ -5,13 +5,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,10 +30,11 @@ import com.lindajw.app.ui.common.FilterSearchBar
 import com.lindajw.app.ui.common.LoadingView
 import com.lindajw.app.ui.common.OptionChip
 import com.lindajw.app.ui.common.QueryStateNotices
+import com.lindajw.app.ui.common.SectionTitle
 import com.lindajw.app.ui.common.StatCard
 import com.lindajw.app.ui.common.SubPageTopBar
 
-/** 培养方案原生页：筛选 + 汇总 + 课程卡片列表。 */
+/** 教学执行计划原生页：筛选 + 汇总 + 课程卡片列表。 */
 @Composable
 fun TrainingPlanScreen(vm: AppViewModel, onClose: () -> Unit) {
     val data = vm.trainingPlan
@@ -48,23 +48,23 @@ fun TrainingPlanScreen(vm: AppViewModel, onClose: () -> Unit) {
     BackHandler(enabled = true) { onClose() }
 
     LaunchedEffect(Unit) {
-        vm.autoRefreshTrainingPlanOnce()
+        vm.requireLoginThen { vm.loadTrainingPlan() }
     }
 
     Column(Modifier.fillMaxSize()) {
         SubPageTopBar(
-            title = "培养方案",
+            title = "教学执行计划",
             onBack = onClose,
-            onRefresh = { vm.requireLoginThen { vm.loadTrainingPlan(force = true) } },
+            onRefresh = { vm.requireLoginThen { vm.loadTrainingPlan() } },
             loading = loading,
             hasData = data != null
         )
 
         if (data == null) {
             when {
-                loading -> LoadingView("正在加载培养方案…")
-                error != null -> ErrorView(error) { vm.requireLoginThen { vm.loadTrainingPlan(force = true) } }
-                else -> EmptyView("暂无培养方案数据")
+                loading -> LoadingView("正在加载教学执行计划…")
+                error != null -> ErrorView(error) { vm.requireLoginThen { vm.loadTrainingPlan() } }
+                else -> EmptyView("暂无教学执行计划数据")
             }
         } else {
             TrainingPlanContent(
@@ -80,7 +80,7 @@ fun TrainingPlanScreen(vm: AppViewModel, onClose: () -> Unit) {
     }
 }
 
-/** 培养方案主体：筛选区 + 汇总卡 + 课程卡片列表。 */
+/** 教学执行计划主体：筛选区 + 汇总卡 + 课程卡片列表。 */
 @Composable
 private fun TrainingPlanContent(
     vm: AppViewModel,
@@ -93,25 +93,31 @@ private fun TrainingPlanContent(
 ) {
     Column(Modifier.fillMaxSize()) {
         FilterChipsRow {
-            OptionChip("开课学期", data.terms, kkxq, onKkxq)
+            OptionChip("开课学期", data.terms, kkxq, onKkxq, labelPrefix = "开课学期")
         }
         FilterSearchBar(kcxx, onKcxx, "课程信息", !loading, onQuery)
 
         QueryStateNotices(
             error = error,
-            fromCache = vm.trainingPlanFromCache,
+            fromCache = false,
             loading = loading,
-            cachedHint = "当前显示本地缓存，点右上角刷新获取最新培养方案",
+            cachedHint = "",
             loginExpired = vm.trainingPlanLoginExpired,
-            onRelogin = { vm.requireLoginThen { vm.loadTrainingPlan(force = true) } }
+            onRelogin = { vm.requireLoginThen { vm.loadTrainingPlan() } }
         )
 
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item { PlanSummaryBar(data) }
+            item {
+                SectionTitle("计划汇总", modifier = Modifier.padding(vertical = 4.dp))
+                Spacer(Modifier.height(8.dp))
+                PlanSummaryBar(data)
+                Spacer(Modifier.height(8.dp))
+                SectionTitle("课程明细（${data.rows.size} 门）", modifier = Modifier.padding(vertical = 4.dp))
+            }
             items(data.rows.size) { i ->
                 PlanCourseCard(data.headers, data.rows[i])
             }
@@ -119,7 +125,7 @@ private fun TrainingPlanContent(
     }
 }
 
-/** 四项汇总卡：课程数、总学分、总学时、必修门数，两列网格避免窄屏裁切。 */
+/** 四项汇总卡：课程数、总学分、总学时、必修门数，两列网格。 */
 @Composable
 private fun PlanSummaryBar(data: TrainingPlanData) {
     val attrIdx = data.headers.indexOf("课程属性")
@@ -151,7 +157,7 @@ private fun PlanSummaryBar(data: TrainingPlanData) {
 private fun formatNumber(v: Double): String =
     if (v == v.toLong().toDouble()) v.toLong().toString() else v.toString()
 
-/** 单门培养方案课程卡片：突出课程名与学分，其余字段以标签形式展示。 */
+/** 单门教学执行计划课程卡片：突出课程名与学分，其余字段以标签形式展示。 */
 @Composable
 private fun PlanCourseCard(headers: List<String>, row: List<String>) {
     CourseEntryCard(
@@ -159,9 +165,6 @@ private fun PlanCourseCard(headers: List<String>, row: List<String>) {
         row = row,
         nameHeader = "课程名称",
         highlightHeader = "学分",
-        highlightFormat = { "$it 学分" },
-        highlightStyle = MaterialTheme.typography.titleSmall,
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+        highlightFormat = { "$it 学分" }
     )
 }

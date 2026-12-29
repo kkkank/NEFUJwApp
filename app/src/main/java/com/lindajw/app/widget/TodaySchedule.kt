@@ -40,7 +40,7 @@ object TodaySchedule {
     /** 数据层提供的最大条数，实际展示行数由小组件按可用高度决定。 */
     private const val MAX_ROWS = 6
 
-    /** 向后查找的天数，保证跨周末也能看到下一节课。 */
+    /** 向后查找的天数。 */
     private const val LOOKAHEAD_DAYS = 14
 
     fun load(context: Context): WidgetSchedule {

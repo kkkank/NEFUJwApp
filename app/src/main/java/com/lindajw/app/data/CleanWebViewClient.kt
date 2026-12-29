@@ -2,6 +2,7 @@ package com.lindajw.app.data
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -27,6 +28,7 @@ open class CleanWebViewClient(
 ) : WebViewClient() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val lastNavAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** 读 cookie：切回主线程获取（shouldInterceptRequest 在后台线程）。 */
     private fun readCookie(url: String): String? {
@@ -51,14 +53,13 @@ open class CleanWebViewClient(
         }
     }
 
-    /** 写 cookie：异步投递到主线程。 */
+    /** 写 cookie：异步投递到主线程，不在资源响应上 flush。 */
     private fun storeCookies(url: String, cookies: List<String>) {
         if (cookies.isEmpty()) return
         mainHandler.post {
             try {
                 val cm = CookieManager.getInstance()
                 cookies.forEach { cm.setCookie(url, it) }
-                cm.flush()
             } catch (ignored: Exception) {
             }
         }
@@ -66,6 +67,8 @@ open class CleanWebViewClient(
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         if (request.method != "GET") return null
+        // WebVPN 认证域交还 WebView 原生加载
+        if (WebLoader.webVpnRoute && WebLoader.isVpnAuthHost(request.url.toString())) return null
         fun header(name: String): String? =
             request.requestHeaders?.entries
                 ?.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
@@ -76,29 +79,53 @@ open class CleanWebViewClient(
             return null
         }
         return try {
-            fetchClean(request)
+            val result = fetchClean(request)
+            val finalUrl = result.finalUrl
+            if (!restrictToBase && result.response != null && finalUrl != null && request.isForMainFrame) {
+                val origin = request.url
+                val target = runCatching { URL(finalUrl) }.getOrNull()
+                if (target != null &&
+                    (!target.host.equals(origin.host, ignoreCase = true) || target.protocol != origin.scheme)
+                ) {
+                    // 未挂载的隐藏 WebView 不执行 View.post，跨主机导航投主线程 Handler 并去重
+                    val now = SystemClock.uptimeMillis()
+                    val prev = lastNavAt.put(finalUrl, now)
+                    if (prev == null || now - prev > 3000) {
+                        AppLog.event(message = "主框架跨主机跳转 ${origin.host} -> ${target.host}${target.path.orEmpty()}")
+                        mainHandler.post { runCatching { view.loadUrl(finalUrl) } }
+                    }
+                }
+            }
+            result.response
         } catch (e: Exception) {
             null // 子资源与主请求失败时交给 WebView 原生重试
         }
     }
 
+    private class CleanResult(val response: WebResourceResponse?, val finalUrl: String?)
+
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (restrictToBase) {
-            return !request.url.toString().startsWith(WebLoader.BASE_URL)
+            val url = request.url.toString()
+            if (url == WebLoader.BASE_URL || url.startsWith("${WebLoader.BASE_URL}/")) return false
+            if (WebLoader.webVpnRoute && WebLoader.isVpnAuthHost(url)) return false
+            return true
         }
         return false
     }
 
-    private fun fetchClean(request: WebResourceRequest): WebResourceResponse? {
+    private fun fetchClean(request: WebResourceRequest): CleanResult {
         var current = request.url.toString()
-        if (!current.startsWith("http")) return null
+        if (!current.startsWith("http")) return CleanResult(null, null)
         val reqHeaders = request.requestHeaders
         fun header(name: String): String? =
             reqHeaders?.entries?.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
         var hop = 0
-        while (hop < 6) {
+        while (hop < 12) {
             val url = URL(current)
-            if (restrictToBase && !current.startsWith(WebLoader.BASE_URL)) return null
+            val allowedByBase = (current == WebLoader.BASE_URL || current.startsWith("${WebLoader.BASE_URL}/")) ||
+                (WebLoader.webVpnRoute && WebLoader.isVpnAuthHost(current))
+            if (restrictToBase && !allowedByBase) return CleanResult(null, null)
             val conn = url.openConnection() as HttpURLConnection
             try {
                 conn.requestMethod = "GET"
@@ -133,10 +160,17 @@ open class CleanWebViewClient(
                 storeCookies(current, setCookies)
 
                 if (code in 300..399) {
-                    val location = conn.getHeaderField("Location") ?: return null
+                    val location = conn.getHeaderField("Location") ?: return CleanResult(null, null)
                     conn.disconnect()
                     current = URL(url, location).toString()
+                    // 认证域重定向交还 WebView 原生处理
+                    if (WebLoader.webVpnRoute && WebLoader.isVpnAuthHost(current)) {
+                        return CleanResult(null, null)
+                    }
                     hop++
+                    if (request.isForMainFrame && hop == 1) {
+                        AppLog.event(message = "主框架跟随重定向 server=${url.host} hop=$hop")
+                    }
                     continue
                 }
 
@@ -155,7 +189,7 @@ open class CleanWebViewClient(
                 }
                 val responseHeaders = mutableMapOf<String, String>()
                 rawMime?.let { responseHeaders["Content-Type"] = it }
-                return WebResourceResponse(
+                val response = WebResourceResponse(
                     mimeType,
                     encoding,
                     code,
@@ -163,11 +197,12 @@ open class CleanWebViewClient(
                     responseHeaders,
                     BufferedInputStream(stream)
                 )
+                return CleanResult(response, current)
             } catch (e: Exception) {
                 try { conn.disconnect() } catch (ignored: Exception) {}
                 throw e
             }
         }
-        return null
+        return CleanResult(null, null)
     }
 }

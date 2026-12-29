@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,21 +21,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,15 +66,18 @@ import com.lindajw.app.ui.common.FilterChipsRow
 import com.lindajw.app.ui.common.LoadingView
 import com.lindajw.app.ui.common.LoginExpiredHint
 import com.lindajw.app.ui.common.OptionChip
+import com.lindajw.app.ui.common.PanelDivider
+import com.lindajw.app.ui.common.PanelSurface
+import com.lindajw.app.ui.tools.CourseScoreSection
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExamScreen(vm: AppViewModel) {
-    // 0=考试安排，1=成绩
+    // 0=考试安排，1=过程成绩，2=课程成绩
     var mode by remember { mutableStateOf(0) }
     val context = LocalContext.current
 
-    // 用主页学期初始化筛选条件，并触发进程内首刷
+    // 用主页学期初始化考试筛选条件，并触发考试安排首刷
     LaunchedEffect(Unit) {
         if (vm.ttTerm.isNotBlank()) {
             vm.examTerm = vm.ttTerm
@@ -96,14 +102,30 @@ fun ExamScreen(vm: AppViewModel) {
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("考试 / 成绩") },
+            title = {
+                Text(
+                    "考试 / 成绩",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            ),
             actions = {
                 IconButton(
-                    enabled = if (mode == 0) !vm.examLoading else !vm.gradeLoading,
+                    enabled = when (mode) {
+                        0 -> !vm.examLoading
+                        1 -> !vm.gradeLoading
+                        else -> !vm.courseScoreLoading
+                    },
                     onClick = {
                         vm.requireLoginThen {
-                            if (mode == 0) vm.loadExams(vm.examTerm.ifBlank { null }, vm.examCategory.ifBlank { null })
-                            else vm.loadGrades(vm.gradeTerm.ifBlank { null }, vm.gradeKind.ifBlank { null })
+                            when (mode) {
+                                0 -> vm.loadExams(vm.examTerm.ifBlank { null }, vm.examCategory.ifBlank { null })
+                                1 -> vm.loadGrades(vm.gradeTerm.ifBlank { null }, vm.gradeKind.ifBlank { null })
+                                else -> vm.loadCourseScores()
+                            }
                         }
                     }
                 ) {
@@ -114,18 +136,33 @@ fun ExamScreen(vm: AppViewModel) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val chipColors = FilterChipDefaults.filterChipColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+            )
             FilterChip(
                 selected = mode == 0,
                 onClick = { mode = 0 },
-                label = { Text("考试安排") }
+                label = { Text("考试安排") },
+                colors = chipColors
             )
             FilterChip(
                 selected = mode == 1,
                 onClick = { mode = 1 },
-                label = { Text("成绩") }
+                label = { Text("过程成绩") },
+                colors = chipColors
+            )
+            FilterChip(
+                selected = mode == 2,
+                onClick = { mode = 2 },
+                label = { Text("课程成绩") },
+                colors = chipColors
             )
         }
         when (mode) {
@@ -145,7 +182,8 @@ fun ExamScreen(vm: AppViewModel) {
                     )
                 }
             })
-            else -> GradeSection(vm)
+            1 -> GradeSection(vm)
+            else -> CourseScoreSection(vm)
         }
     }
 }
@@ -210,6 +248,7 @@ private fun ExamSection(vm: AppViewModel, onAddCalendar: (ExamEvent) -> Unit) {
                 fallbackLabel = "学期",
                 options = exam?.terms,
                 current = vm.examTerm,
+                labelPrefix = "学期",
                 onSelect = {
                     vm.examTerm = it
                     vm.requireLoginThen { vm.loadExams(it, vm.examCategory.ifBlank { null }) }
@@ -219,6 +258,7 @@ private fun ExamSection(vm: AppViewModel, onAddCalendar: (ExamEvent) -> Unit) {
                 fallbackLabel = "考试类别",
                 options = exam?.categories,
                 current = vm.examCategory,
+                labelPrefix = "考试类别",
                 onSelect = {
                     vm.examCategory = it
                     vm.requireLoginThen { vm.loadExams(vm.examTerm.ifBlank { null }, it) }
@@ -258,7 +298,7 @@ private fun GradeSection(vm: AppViewModel) {
     var detailIndex by remember { mutableIntStateOf(-1) }
 
     LaunchedEffect(Unit) {
-        vm.autoRefreshGradeOnce()
+        vm.requireLoginThen { vm.loadGrades(vm.gradeTerm.ifBlank { null }, vm.gradeKind.ifBlank { null }) }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -267,6 +307,7 @@ private fun GradeSection(vm: AppViewModel) {
                 fallbackLabel = "学期",
                 options = grade?.terms,
                 current = vm.gradeTerm,
+                labelPrefix = "学期",
                 onSelect = {
                     detailIndex = -1
                     vm.gradeTerm = it
@@ -277,6 +318,7 @@ private fun GradeSection(vm: AppViewModel) {
                 fallbackLabel = "考试性质",
                 options = grade?.kinds,
                 current = vm.gradeKind,
+                labelPrefix = "考试性质",
                 onSelect = {
                     detailIndex = -1
                     vm.gradeKind = it
@@ -284,13 +326,6 @@ private fun GradeSection(vm: AppViewModel) {
                 }
             )
         }
-
-        CacheStatusBanner(
-            fromCache = vm.gradeFromCache,
-            loading = vm.gradeLoading,
-            cachedHint = "当前显示本地缓存，点右上角刷新获取最新成绩",
-            visible = grade != null
-        )
 
         when {
             grade != null -> {
@@ -338,8 +373,8 @@ private fun DataTableList(
     val nameIdx = headers.indexOfFirst { it.contains("课程名称") }
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(rows.size) { i ->
             DataCard(headers, rows[i], nameIdx, onAddCalendar, onViewDetail, i)
@@ -356,13 +391,13 @@ private fun DataCard(
     onViewDetail: ((Int) -> Unit)? = null,
     rowIndex: Int = -1
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp)) {
+    PanelSurface(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             val name = if (nameIdx >= 0) row.getOrNull(nameIdx) ?: "" else ""
             if (name.isNotBlank()) {
                 Text(
                     name,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -370,24 +405,29 @@ private fun DataCard(
                 it == nameIdx || headers[it] == "序号" || headers[it] == "操作"
             }.toIntArray()
             CourseFieldRows(headers, row, *skip)
-            if (onAddCalendar != null) {
-                val ev = ExamEvent(
-                    course = cell(headers, row, "课程名称"),
-                    code = cell(headers, row, "课程编号"),
-                    teacher = cell(headers, row, "授课教师"),
-                    campus = cell(headers, row, "考试校区"),
-                    room = cell(headers, row, "考场"),
-                    sections = cell(headers, row, "考试节次"),
-                    timeText = cell(headers, row, "考试时间")
-                )
-                TextButton(onClick = { onAddCalendar(ev) }) {
-                    Icon(Icons.Filled.DateRange, contentDescription = null)
-                    Text(" 写入手机日程", modifier = Modifier.padding(start = 4.dp))
+        }
+        if (onAddCalendar != null || (onViewDetail != null && rowIndex >= 0)) {
+            PanelDivider(startPadding = 14.dp)
+            Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+                if (onAddCalendar != null) {
+                    val ev = ExamEvent(
+                        course = cell(headers, row, "课程名称"),
+                        code = cell(headers, row, "课程编号"),
+                        teacher = cell(headers, row, "授课教师"),
+                        campus = cell(headers, row, "考试校区"),
+                        room = cell(headers, row, "考场"),
+                        sections = cell(headers, row, "考试节次"),
+                        timeText = cell(headers, row, "考试时间")
+                    )
+                    TextButton(onClick = { onAddCalendar(ev) }) {
+                        Icon(Icons.Filled.DateRange, contentDescription = null)
+                        Text(" 写入手机日程", modifier = Modifier.padding(start = 4.dp))
+                    }
                 }
-            }
-            if (onViewDetail != null && rowIndex >= 0) {
-                TextButton(onClick = { onViewDetail(rowIndex) }) {
-                    Text("查看成绩")
+                if (onViewDetail != null && rowIndex >= 0) {
+                    TextButton(onClick = { onViewDetail(rowIndex) }) {
+                        Text("查看成绩")
+                    }
                 }
             }
         }
@@ -414,8 +454,8 @@ private fun GradeDetailDialog(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 320.dp, max = 620.dp)
-                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
-                .padding(12.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp))
+                .padding(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(

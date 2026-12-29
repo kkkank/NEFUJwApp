@@ -3,10 +3,13 @@ package com.lindajw.app.ui.tools
 import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,15 +22,18 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -48,18 +54,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lindajw.app.AppViewModel
+import com.lindajw.app.model.ClassroomColumn
 import com.lindajw.app.model.ClassroomFilters
 import com.lindajw.app.model.ClassroomFormOptions
-import com.lindajw.app.model.TermOption
 import com.lindajw.app.model.ClassroomKind
 import com.lindajw.app.model.ClassroomMatrix
 import com.lindajw.app.model.ClassroomRoom
+import com.lindajw.app.model.TermOption
 import com.lindajw.app.ui.common.EmptyView
 import com.lindajw.app.ui.common.ErrorView
 import com.lindajw.app.ui.common.FilterChipsRow
 import com.lindajw.app.ui.common.LoadingView
-import com.lindajw.app.ui.common.OptionChip
+import com.lindajw.app.ui.common.PanelSurface
 import com.lindajw.app.ui.common.QueryStateNotices
+import com.lindajw.app.ui.common.SectionTitle
 import com.lindajw.app.ui.common.SubPageTopBar
 import java.time.LocalDate
 
@@ -69,13 +77,23 @@ private val JC_OPTIONS = listOf(
 )
 private val XQ_OPTIONS = listOf("1" to "一", "2" to "二", "3" to "三", "4" to "四", "5" to "五", "6" to "六", "7" to "日")
 
-private val COL_NAME_W = 96.dp
-private val COL_TYPE_W = 58.dp
-private val COL_SEAT_W = 52.dp
-private val COL_SLOT_W = 44.dp
+private val COL_NAME_W = 104.dp
+private val COL_TYPE_W = 56.dp
+private val COL_SEAT_W = 48.dp
+private val COL_SLOT_W = 52.dp
 private val LEFT_FIXED_W = COL_NAME_W + COL_TYPE_W + COL_SEAT_W
+private val HEADER_DAY_H = 26.dp
+private val HEADER_SLOT_H = 30.dp
+private val ROW_H = 48.dp
 
-/** 教室使用情况原生页：筛选面板 + 占用矩阵 + 单元格占用详情弹窗。 */
+/** 单元格占用详情，仅驻留内存用于弹窗展示。 */
+private data class CellDetail(
+    val room: ClassroomRoom,
+    val column: ClassroomColumn,
+    val kinds: List<String>
+)
+
+/** 教室使用情况原生页：快捷筛选 + 更多条件 + 固定表头/首列占用矩阵 + 单元格详情。 */
 @Composable
 fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
     val options = vm.kbFormOptions
@@ -86,11 +104,12 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
     var filterExpanded by remember { mutableStateOf(false) }
     var onlyAllFree by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var cellDetail by remember { mutableStateOf<CellDetail?>(null) }
 
     LaunchedEffect(options) {
         if (draft == null && options != null) draft = vm.kbUsageFilters ?: options.defaults
     }
-    // 下拉联动返回后清理已失效的子选项，避免把内部编码显示在界面上
+    // 联动返回后清理失效的子选项
     LaunchedEffect(vm.kbAreaOptions, vm.kbBuildingOptions, vm.kbRoomOptions) {
         val d = draft ?: return@LaunchedEffect
         var next = d
@@ -138,8 +157,8 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
             title = "教室使用情况",
             onBack = onClose,
             onRefresh = {
-                val d = draft ?: options?.defaults
-                if (d != null) submitQuery(d)
+                val applied = vm.kbUsageFilters ?: options?.defaults
+                if (applied != null) submitQuery(applied)
             },
             loading = loading,
             hasData = vm.kbUsageMatrix != null
@@ -164,9 +183,11 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
         }
 
         val d = draft!!
-        val matrix = vm.kbUsageMatrix
         val applied = vm.kbUsageFilters ?: options.defaults
+        val dirty = d != applied
+        val matrix = vm.kbUsageMatrix
 
+        // 快捷筛选变更后立即查询，减少一次手动点击；下拉联动在后台并行刷新
         FilterChipsRow {
             val modeOptions = remember {
                 listOf(
@@ -174,38 +195,54 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
                     TermOption("1", "按时间借用")
                 )
             }
-            EffectiveFilterChip("按周次借用", modeOptions, d.jyms) { v ->
-                draft = d.copy(jyms = v)
+            EffectiveFilterChip("按周次借用", modeOptions, d.jyms, labelPrefix = "借用方式") { v ->
+                val today = LocalDate.now().toString()
+                val next = d.copy(
+                    jyms = v,
+                    startDate = if (v == "1" && d.startDate.isBlank()) today else d.startDate,
+                    endDate = if (v == "1" && d.endDate.isBlank()) today else d.endDate
+                )
+                draft = next
+                submitQuery(next)
             }
-            EffectiveFilterChip("校区", options.campuses, d.xqbh) { v ->
+            EffectiveFilterChip("校区", options.campuses, d.xqbh, labelPrefix = "校区") { v ->
                 val next = d.copy(xqbh = v, jxqbh = "", jxlbh = "", jsbh = "")
                 draft = next
                 vm.refreshKbLinkedOptions(next, reloadArea = true, reloadBuilding = true, reloadRoom = true)
+                submitQuery(next)
             }
-            EffectiveFilterChip("教学楼", vm.kbBuildingOptions ?: listOf(TermOption("", "全部教学楼")), d.jxlbh) { v ->
+            EffectiveFilterChip("教学楼", vm.kbBuildingOptions ?: listOf(TermOption("", "全部教学楼")), d.jxlbh, labelPrefix = "教学楼") { v ->
                 val next = d.copy(jxlbh = v, jsbh = "")
                 draft = next
                 vm.refreshKbLinkedOptions(next, reloadRoom = true)
+                submitQuery(next)
             }
-            EffectiveFilterChip("教室类型", options.roomTypes, d.jslx) { v ->
+            EffectiveFilterChip("教室类型", options.roomTypes, d.jslx, labelPrefix = "教室类型") { v ->
                 val next = d.copy(jslx = v, jsbh = "")
                 draft = next
                 vm.refreshKbLinkedOptions(next, reloadRoom = true)
+                submitQuery(next)
             }
         }
 
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             TextButton(onClick = { filterExpanded = !filterExpanded }) {
                 Text(if (filterExpanded) "收起筛选" else "更多筛选")
             }
+            TextButton(onClick = {
+                val reset = options.defaults
+                draft = reset
+                filterExpanded = false
+                submitQuery(reset)
+            }) { Text("重置") }
             Spacer(Modifier.weight(1f))
-            TextButton(
-                onClick = { submitQuery(d) },
-                enabled = !loading
-            ) { Text(if (loading) "查询中…" else "查询") }
+            Button(onClick = { submitQuery(d) }, enabled = !loading) {
+                Text(if (loading) "查询中…" else if (dirty) "查询（应用修改）" else "查询")
+            }
         }
 
         if (filterExpanded) {
@@ -223,23 +260,31 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
             )
         }
 
-        Text(
-            text = summarize(d, options),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 12.dp)
+        SectionTitle(
+            summarize(applied, options),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         )
-
-        if (localError != null) {
+        if (dirty) {
             Text(
-                localError.orEmpty(),
+                "筛选条件已修改，点击「查询」更新结果",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
             )
         }
 
-        // 已有矩阵时错误只在内联提示区出现一次；无矩阵时由下方 ErrorView 展示，避免同一错误重复渲染
+        if (localError != null) {
+            PanelSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+                Text(
+                    localError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        // 按是否已有矩阵选择内联提示或 ErrorView
         if (matrix != null) {
             QueryStateNotices(
                 error = error,
@@ -264,7 +309,7 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
             val allFreeCount = matrix.rooms.count { r -> r.cells.all { it.isEmpty() } }
 
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 FilterChipsRowCompact(
@@ -272,20 +317,94 @@ fun ClassroomUsageScreen(vm: AppViewModel, onClose: () -> Unit) {
                     onToggle = { onlyAllFree = !onlyAllFree }
                 )
                 Text(
-                    "共 ${matrix.rooms.size} 间 · 全部时段空闲 $allFreeCount 间${if (onlyAllFree) " · 当前仅显示空闲 ${shownRooms.size} 间" else ""}",
+                    "共 ${matrix.rooms.size} 间 · 全部时段空闲 $allFreeCount 间${if (onlyAllFree) " · 当前仅显示空闲 ${shownRooms.size} 间" else ""} · 点击色块查看占用详情",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 LegendRow()
             }
 
-            if (shownRooms.isEmpty()) {
+            if (matrix.columns.isEmpty()) {
+                EmptyView("当前条件下没有可展示的时段，请调整周次或节次")
+            } else if (shownRooms.isEmpty()) {
                 EmptyView("当前条件下没有全部时段空闲的教室")
             } else {
                 ClassroomMatrixTable(
                     matrix = matrix,
-                    rooms = shownRooms
+                    rooms = shownRooms,
+                    onCellClick = { room, col, kinds ->
+                        cellDetail = CellDetail(room, col, kinds)
+                    }
                 )
+            }
+        }
+    }
+
+    cellDetail?.let { detail ->
+        CellDetailSheet(detail, onDismiss = { cellDetail = null })
+    }
+}
+
+/** 单元格占用详情弹窗：展示教室、时段与全部占用类型。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CellDetailSheet(detail: CellDetail, onDismiss: () -> Unit) {
+    val (room, col, kinds) = detail
+    val timeRange = listOf(col.kssj, col.jssj).filter { it.isNotBlank() }.joinToString("-")
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(room.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            val rows = listOf(
+                "教室类型" to room.roomType,
+                "座位" to room.seats,
+                "星期" to col.dayLabel,
+                "节次" to col.sectionLabel,
+                "时间" to timeRange
+            ).filter { it.second.isNotBlank() }
+            rows.forEach { (k, v) ->
+                Row(Modifier.fillMaxWidth()) {
+                    Text(
+                        "$k：",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(76.dp)
+                    )
+                    Text(v, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(6.dp))
+            if (kinds.isEmpty()) {
+                Text(
+                    "该时段空闲",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium
+                )
+            } else {
+                val labels = kinds.map(ClassroomKind::legendLabel).distinct()
+                Text("占用情况：${labels.joinToString("、")}", style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    labels.forEach { label ->
+                        val kind = ClassroomKind.PRIORITY.firstOrNull { ClassroomKind.legendLabel(it) == label }
+                        val (bg, fg) = if (kind != null) kindColors(kind) else MaterialTheme.colorScheme.outlineVariant to MaterialTheme.colorScheme.onSurface
+                        Box(
+                            Modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) { Text(label, color = fg, style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("关闭") }
             }
         }
     }
@@ -328,7 +447,17 @@ private fun LegendRow() {
 
 @Composable
 private fun FilterChipsRowCompact(selected: Boolean, onToggle: () -> Unit) {
-    FilterChip(selected = selected, onClick = onToggle, label = { Text("仅看全时段空闲教室") })
+    FilterChip(
+        selected = selected,
+        onClick = onToggle,
+        label = { Text("仅看全时段空闲教室") },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+        )
+    )
 }
 
 private fun summarize(d: ClassroomFilters, options: ClassroomFormOptions): String {
@@ -352,23 +481,22 @@ private fun FilterDetailPanel(
     onChange: (ClassroomFilters, Boolean, Boolean, Boolean) -> Unit
 ) {
     val context = LocalContext.current
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+    PanelSurface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
         Column(
-            Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(10.dp),
+            Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (draft.jyms == "0") {
-                    EffectiveFilterChip("功能区", areaOptions, draft.jxqbh) { v ->
+                    EffectiveFilterChip("功能区", areaOptions, draft.jxqbh, labelPrefix = "功能区") { v ->
                         onChange(draft.copy(jxqbh = v, jxlbh = "", jsbh = ""), false, true, true)
                     }
-                    EffectiveFilterChip("教室", roomOptions, draft.jsbh) { v -> onChange(draft.copy(jsbh = v), false, false, false) }
-                    EffectiveFilterChip("时间模式", options.kbModes, draft.kbjcmsid) { v -> onChange(draft.copy(kbjcmsid = v), false, false, false) }
+                    EffectiveFilterChip("教室", roomOptions, draft.jsbh, labelPrefix = "教室") { v -> onChange(draft.copy(jsbh = v), false, false, false) }
+                    EffectiveFilterChip("时间模式", options.kbModes, draft.kbjcmsid, labelPrefix = "时间模式") { v -> onChange(draft.copy(kbjcmsid = v), false, false, false) }
                 }
-                EffectiveFilterChip("所属单位", options.units, draft.yx) { v -> onChange(draft.copy(yx = v), false, false, false) }
+                EffectiveFilterChip("所属单位", options.units, draft.yx, labelPrefix = "所属单位") { v -> onChange(draft.copy(yx = v), false, false, false) }
             }
             // 按「标签 + 比较符 + 数值输入框」顺序同行排布
             Row(
@@ -381,7 +509,7 @@ private fun FilterDetailPanel(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                EffectiveFilterChip("比较符", options.operators, draft.bjfh) { v -> onChange(draft.copy(bjfh = v), false, false, false) }
+                EffectiveFilterChip("比较符", options.operators, draft.bjfh, labelPrefix = "座位比较") { v -> onChange(draft.copy(bjfh = v), false, false, false) }
                 OutlinedTextField(
                     value = draft.rnrs,
                     onValueChange = { v -> onChange(draft.copy(rnrs = v.filter { it.isDigit() }), false, false, false) },
@@ -473,88 +601,138 @@ private fun pickDate(context: android.content.Context, current: String, onPicked
     ).show()
 }
 
-/** 表头与所有行放在同一横向滚动容器内共享滚动位置，纵向由固定宽度 LazyColumn 懒加载。 */
+/**
+ * 占用矩阵：表头固定在顶部、教室信息列固定在左侧，时段列横向滚动；
+ * 左右两个纵向列表共享 LazyListState。
+ */
 @Composable
-private fun ClassroomMatrixTable(
+private fun ColumnScope.ClassroomMatrixTable(
     matrix: ClassroomMatrix,
-    rooms: List<ClassroomRoom>
+    rooms: List<ClassroomRoom>,
+    onCellClick: (ClassroomRoom, ClassroomColumn, List<String>) -> Unit
 ) {
     val cols = matrix.columns
-    val totalWidth = LEFT_FIXED_W + COL_SLOT_W * cols.size + 8.dp
-    val headerBg = MaterialTheme.colorScheme.surfaceVariant
+    val slotWidth = COL_SLOT_W * cols.size
+    val headerBg = MaterialTheme.colorScheme.surfaceContainerLow
+    val lineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    val hScroll = rememberScrollState()
+    val listState = rememberLazyListState()
 
-    Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-        LazyColumn(
-            modifier = Modifier.width(totalWidth).padding(horizontal = 4.dp),
-            contentPadding = PaddingValues(bottom = 16.dp)
-        ) {
-            item {
-                Column(Modifier.fillMaxWidth().background(headerBg)) {
-                    Row(Modifier.height(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.width(LEFT_FIXED_W), contentAlignment = Alignment.Center) {
-                            Text("教室 / 类型 / 座位", style = MaterialTheme.typography.labelSmall)
-                        }
-                        var idx = 0
-                        while (idx < cols.size) {
-                            val label = cols[idx].dayLabel
-                            var end = idx
-                            while (end < cols.size && cols[end].dayLabel == label) end++
-                            Box(Modifier.width(COL_SLOT_W * (end - idx)), contentAlignment = Alignment.Center) {
-                                Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .weight(1f)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        val rightWidth = (maxWidth - LEFT_FIXED_W).coerceAtLeast(0.dp)
+        Column(Modifier.fillMaxSize()) {
+            // 固定表头：左侧教室信息 + 右侧与时段共享横向滚动位置
+            Row(Modifier.fillMaxWidth().background(headerBg)) {
+                Column(
+                    Modifier.width(LEFT_FIXED_W).height(HEADER_DAY_H + HEADER_SLOT_H),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("教室 / 类型 / 座位", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                }
+                Box(Modifier.width(rightWidth).horizontalScroll(hScroll)) {
+                    Column(Modifier.width(slotWidth)) {
+                        Row(Modifier.height(HEADER_DAY_H), verticalAlignment = Alignment.CenterVertically) {
+                            var idx = 0
+                            while (idx < cols.size) {
+                                val label = cols[idx].dayLabel
+                                var end = idx
+                                while (end < cols.size && cols[end].dayLabel == label) end++
+                                Box(Modifier.width(COL_SLOT_W * (end - idx)), contentAlignment = Alignment.Center) {
+                                    Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                                idx = end
                             }
-                            idx = end
                         }
-                    }
-                    Row(Modifier.height(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.width(LEFT_FIXED_W)) {
-                            Box(Modifier.width(COL_NAME_W), contentAlignment = Alignment.Center) { Text("名称", style = MaterialTheme.typography.labelSmall) }
-                            Box(Modifier.width(COL_TYPE_W), contentAlignment = Alignment.Center) { Text("类型", style = MaterialTheme.typography.labelSmall) }
-                            Box(Modifier.width(COL_SEAT_W), contentAlignment = Alignment.Center) { Text("座位", style = MaterialTheme.typography.labelSmall) }
-                        }
-                        cols.forEach { c ->
-                            Box(Modifier.width(COL_SLOT_W), contentAlignment = Alignment.Center) {
-                                Text(c.sectionLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        Row(Modifier.height(HEADER_SLOT_H), verticalAlignment = Alignment.CenterVertically) {
+                            cols.forEach { c ->
+                                Box(Modifier.width(COL_SLOT_W), contentAlignment = Alignment.Center) {
+                                    Text(c.sectionLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
                             }
                         }
                     }
                 }
-                HorizontalDivider()
             }
-            items(rooms.size) { i ->
-                val room = rooms[i]
-                Row(
-                    Modifier.fillMaxWidth().height(46.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            HorizontalDivider(color = lineColor)
+
+            Row(Modifier.fillMaxSize()) {
+                // 左侧固定教室信息列
+                LazyColumn(
+                    modifier = Modifier.width(LEFT_FIXED_W),
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
-                    Box(Modifier.width(COL_NAME_W).padding(horizontal = 3.dp)) {
-                        Text(room.name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    items(rooms.size) { i ->
+                        val room = rooms[i]
+                        Column {
+                            Row(
+                                Modifier.fillMaxWidth().height(ROW_H),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.width(COL_NAME_W).padding(horizontal = 4.dp)) {
+                                    Text(room.name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                Box(Modifier.width(COL_TYPE_W).padding(horizontal = 2.dp)) {
+                                    Text(room.roomType, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Box(Modifier.width(COL_SEAT_W).padding(horizontal = 2.dp)) {
+                                    Text(room.seats, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            HorizontalDivider(color = lineColor.copy(alpha = 0.5f))
+                        }
                     }
-                    Box(Modifier.width(COL_TYPE_W).padding(horizontal = 2.dp)) {
-                        Text(room.roomType, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Box(Modifier.width(COL_SEAT_W).padding(horizontal = 2.dp)) {
-                        Text(room.seats, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    cols.forEachIndexed { j, _ ->
-                        val cell = room.cells.getOrNull(j).orEmpty()
-                        val primary = cell.firstOrNull()
-                        val (bg, fg) = if (primary != null) kindColors(primary) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f) to Color.Transparent
-                        Box(
-                            Modifier
-                                .padding(horizontal = 1.dp, vertical = 2.dp)
-                                .width(COL_SLOT_W - 2.dp)
-                                .height(40.dp)
-                                .clip(MaterialTheme.shapes.extraSmall)
-                                .background(bg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (primary != null) {
-                                Text(
-                                    if (cell.size > 1) ClassroomKind.shortLabel(primary) + "+" else ClassroomKind.shortLabel(primary),
-                                    color = fg,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1
-                                )
+                }
+                // 右侧时段占用格
+                Box(Modifier.width(rightWidth).horizontalScroll(hScroll)) {
+                    LazyColumn(
+                        modifier = Modifier.width(slotWidth),
+                        state = listState,
+                        contentPadding = PaddingValues(bottom = 16.dp)
+                    ) {
+                        items(rooms.size) { i ->
+                            val room = rooms[i]
+                            Column {
+                                Row(
+                                    Modifier.fillMaxWidth().height(ROW_H),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    cols.forEachIndexed { j, col ->
+                                        val cell = room.cells.getOrNull(j).orEmpty()
+                                        val primary = cell.firstOrNull()
+                                        val (bg, fg) = if (primary != null) {
+                                            kindColors(primary)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerLowest to MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                        Box(
+                                            Modifier
+                                                .padding(horizontal = 1.dp, vertical = 3.dp)
+                                                .width(COL_SLOT_W - 2.dp)
+                                                .height(ROW_H - 6.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(bg)
+                                                .clickable { onCellClick(room, col, cell) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (primary != null) {
+                                                Text(
+                                                    if (cell.size > 1) ClassroomKind.shortLabel(primary) + "+" else ClassroomKind.shortLabel(primary),
+                                                    color = fg,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(color = lineColor.copy(alpha = 0.5f))
                             }
                         }
                     }
@@ -564,14 +742,15 @@ private fun ClassroomMatrixTable(
     }
 }
 
-/** 仅当存在非空取值时才展示筛选下拉；只有「全部」一项时隐藏，避免无意义的空筛选入口。 */
+/** 仅展示有非空取值的筛选下拉，仅「全部」一项时隐藏。 */
 @Composable
 private fun EffectiveFilterChip(
     fallbackLabel: String,
     options: List<TermOption>?,
     current: String,
+    labelPrefix: String? = null,
     onSelect: (String) -> Unit
 ) {
     if (options.isNullOrEmpty() || options.none { it.value.isNotBlank() }) return
-    com.lindajw.app.ui.common.OptionChip(fallbackLabel, options, current, onSelect)
+    com.lindajw.app.ui.common.OptionChip(fallbackLabel, options, current, onSelect, labelPrefix)
 }

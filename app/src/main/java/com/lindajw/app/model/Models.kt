@@ -102,19 +102,79 @@ data class CourseScoreData(
     val isLogin: Boolean = false
 )
 
-/** 培养方案查询（pyfa_query）当前筛选条件。 */
+/** 教学执行计划查询（pyfa_query）当前筛选条件。 */
 data class TrainingPlanFilters(
     val kkxq: String = "",      // 开课学期，空为全部
     val kcxx: String = ""       // 课程信息关键字
 )
 
-/** 培养方案页解析结果：10 列课程明细 + 汇总。 */
+/** 教学执行计划页解析结果：10 列课程明细 + 汇总。 */
 data class TrainingPlanData(
     val terms: List<TermOption>,
     val headers: List<String>,
     val rows: List<List<String>>,
     val totalCredits: Double = 0.0,
     val totalHours: Int = 0,
+    val error: String = "",
+    val isLogin: Boolean = false
+)
+
+/** 学籍卡片个人信息：仅进程内展示，不持久化、不缓存、不写入项目。 */
+data class StudentProfile(
+    val name: String = "",
+    val studentId: String = "",
+    val college: String = "",
+    val major: String = "",
+    val className: String = "",
+    val studyLength: String = ""
+)
+
+/** 首页通知列表条目，id 对应公告详情入口参数。 */
+data class NoticeItem(
+    val id: String = "",
+    val title: String = "",
+    val badge: String = "",
+    val subtitle: String = ""
+)
+
+/** 公告详情元信息键值对。 */
+data class NoticeMeta(val label: String, val value: String)
+
+/** 公告详情附件。 */
+data class NoticeAttachment(val label: String, val url: String)
+
+/** 公告详情解析结果。 */
+data class NoticeDetail(
+    val title: String = "",
+    val meta: List<NoticeMeta> = emptyList(),
+    val contentHtml: String = "",
+    val attachments: List<NoticeAttachment> = emptyList()
+)
+
+/** 开课课程信息查询筛选条件，空值表示不附加该条件。 */
+data class CourseOfferingFilters(
+    val xnxqid: String = "",
+    val kkyx: String = "",
+    val skyx: String = "",
+    val sknj: String = "",
+    val skzy: String = "",
+    val kcsx: String = "",
+    val kcxz: String = "",
+    val kcmc: String = ""
+)
+
+/** 开课课程信息查询结果：筛选项与 11 列表格数据。 */
+data class CourseOfferingData(
+    val selectedTerm: String = "",
+    val terms: List<TermOption>,
+    val kkyxes: List<TermOption>,
+    val skyxes: List<TermOption>,
+    val grades: List<TermOption>,
+    val kcsxs: List<TermOption>,
+    val kcxzs: List<TermOption>,
+    val headers: List<String>,
+    val rows: List<List<String>>,
+    val total: Int = 0,
     val error: String = "",
     val isLogin: Boolean = false
 )

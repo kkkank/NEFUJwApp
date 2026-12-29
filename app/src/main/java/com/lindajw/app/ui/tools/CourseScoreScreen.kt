@@ -1,6 +1,5 @@
 package com.lindajw.app.ui.tools
 
-import androidx.activity.compose.BackHandler
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -16,12 +15,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.lindajw.app.AppViewModel
+import com.lindajw.app.data.AppSettings
 import com.lindajw.app.data.WebLoader
 import com.lindajw.app.model.CourseScoreData
 import com.lindajw.app.model.CourseScoreFilters
@@ -52,13 +52,13 @@ import com.lindajw.app.ui.common.FilterChipsRow
 import com.lindajw.app.ui.common.FilterSearchBar
 import com.lindajw.app.ui.common.LoadingView
 import com.lindajw.app.ui.common.OptionChip
-import com.lindajw.app.ui.common.QueryStateNotices
+import com.lindajw.app.ui.common.PanelSurface
+import com.lindajw.app.ui.common.SectionTitle
 import com.lindajw.app.ui.common.StatCard
-import com.lindajw.app.ui.common.SubPageTopBar
 
-/** 课程成绩查询原生页：筛选 + 四项统计 + 成绩卡片列表 + 详情弹窗。 */
+/** 课程成绩查询分段：筛选 + 四项统计 + 成绩卡片列表 + 详情弹窗，嵌入考试 / 成绩页。 */
 @Composable
-fun CourseScoreScreen(vm: AppViewModel, onClose: () -> Unit) {
+fun CourseScoreSection(vm: AppViewModel) {
     val data = vm.courseScore
     val loading = vm.courseScoreLoading
     val error = vm.courseScoreError
@@ -72,46 +72,32 @@ fun CourseScoreScreen(vm: AppViewModel, onClose: () -> Unit) {
     var kcmc by remember(filters) { mutableStateOf(filters.kcmc) }
     var detailIndex by remember { mutableStateOf(-1) }
 
-    // 详情弹窗打开时交由 Dialog 处理返回，否则拦截系统返回键回到工具列表
-    BackHandler(enabled = detailIndex < 0) { onClose() }
-
     LaunchedEffect(Unit) {
-        vm.autoRefreshCourseScoreOnce()
+        vm.requireLoginThen { vm.loadCourseScores() }
     }
 
     fun currentFilters() = CourseScoreFilters(zytype, kksj, kcxz, kcsx, kcmc, xsfs)
 
-    Column(Modifier.fillMaxSize()) {
-        SubPageTopBar(
-            title = "课程成绩查询",
-            onBack = onClose,
-            onRefresh = { vm.requireLoginThen { vm.loadCourseScores(force = true) } },
-            loading = loading,
-            hasData = data != null
-        )
-
-        if (data == null) {
-            when {
-                loading -> LoadingView("正在加载成绩…")
-                error != null -> ErrorView(error) { vm.requireLoginThen { vm.loadCourseScores(force = true) } }
-                else -> EmptyView("暂无成绩数据")
-            }
-        } else {
-            CourseScoreContent(
-                vm = vm,
-                data = data,
-                loading = loading,
-                error = error,
-                zytype = zytype, kksj = kksj, kcxz = kcxz, kcsx = kcsx, xsfs = xsfs, kcmc = kcmc,
-                onZytype = { zytype = it }, onKksj = { kksj = it }, onKcxz = { kcxz = it },
-                onKcsx = { kcsx = it }, onXsfs = { xsfs = it }, onKcmc = { kcmc = it },
-                onQuery = {
-                    detailIndex = -1
-                    vm.requireLoginThen { vm.applyCourseScoreFilters(currentFilters()) }
-                },
-                onDetail = { detailIndex = it }
-            )
+    if (data == null) {
+        when {
+            loading -> LoadingView("正在加载成绩…")
+            error != null -> ErrorView(error) { vm.requireLoginThen { vm.loadCourseScores() } }
+            else -> EmptyView("暂无成绩数据")
         }
+    } else {
+        CourseScoreContent(
+            data = data,
+            loading = loading,
+            error = error,
+            zytype = zytype, kksj = kksj, kcxz = kcxz, kcsx = kcsx, xsfs = xsfs, kcmc = kcmc,
+            onZytype = { zytype = it }, onKksj = { kksj = it }, onKcxz = { kcxz = it },
+            onKcsx = { kcsx = it }, onXsfs = { xsfs = it }, onKcmc = { kcmc = it },
+            onQuery = {
+                detailIndex = -1
+                vm.requireLoginThen { vm.applyCourseScoreFilters(currentFilters()) }
+            },
+            onDetail = { detailIndex = it }
+        )
     }
 
     if (data != null && detailIndex in data.rows.indices) {
@@ -125,7 +111,6 @@ fun CourseScoreScreen(vm: AppViewModel, onClose: () -> Unit) {
 /** 成绩主体：筛选区 + 统计 + 列表。 */
 @Composable
 private fun CourseScoreContent(
-    vm: AppViewModel,
     data: CourseScoreData,
     loading: Boolean,
     error: String?,
@@ -137,29 +122,38 @@ private fun CourseScoreContent(
 ) {
     Column(Modifier.fillMaxSize()) {
         FilterChipsRow {
-            OptionChip("专业类型", data.zytypes, zytype, onZytype)
-            OptionChip("开课时间", data.terms, kksj, onKksj)
-            OptionChip("课程性质", data.kcxzs, kcxz, onKcxz)
-            OptionChip("课程属性", data.kcsxs, kcsx, onKcsx)
-            OptionChip("显示方式", data.xsfs, xsfs, onXsfs)
+            OptionChip("专业类型", data.zytypes, zytype, onZytype, labelPrefix = "专业类型")
+            OptionChip("开课时间", data.terms, kksj, onKksj, labelPrefix = "开课时间")
+            OptionChip("课程性质", data.kcxzs, kcxz, onKcxz, labelPrefix = "课程性质")
+            OptionChip("课程属性", data.kcsxs, kcsx, onKcsx, labelPrefix = "课程属性")
+            OptionChip("显示方式", data.xsfs, xsfs, onXsfs, labelPrefix = "显示方式")
         }
         FilterSearchBar(kcmc, onKcmc, "课程名称", !loading, onQuery)
 
-        QueryStateNotices(
-            error = error,
-            fromCache = vm.courseScoreFromCache,
-            loading = loading,
-            cachedHint = "当前显示本地缓存，点右上角刷新获取最新成绩",
-            loginExpired = vm.courseScoreLoginExpired,
-            onRelogin = { vm.requireLoginThen { vm.loadCourseScores(force = true) } }
-        )
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (error != null) {
+            PanelSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Text(
+                    error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+            }
+        }
 
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item { StatsBar(data) }
+            item {
+                SectionTitle("成绩汇总", modifier = Modifier.padding(vertical = 4.dp))
+                Spacer(Modifier.height(8.dp))
+                StatsBar(data)
+                Spacer(Modifier.height(8.dp))
+                SectionTitle("课程成绩", modifier = Modifier.padding(vertical = 4.dp))
+            }
             items(data.rows.size) { i ->
                 val ref = data.refs.getOrNull(i) ?: CourseScoreRef()
                 ScoreCard(data.headers, data.rows[i], ref) { onDetail(i) }
@@ -182,7 +176,7 @@ private fun StatsBar(data: CourseScoreData) {
             StatCard(
                 label = item.label,
                 value = item.stat.value.ifBlank { "—" },
-                rank = item.stat.rank,
+                rank = item.stat.rank.takeIf { it.isNotBlank() }?.let { "专业排名：$it" }.orEmpty(),
                 index = i,
                 modifier = Modifier.width(150.dp).height(88.dp)
             )
@@ -226,7 +220,8 @@ private fun ScoreDetailDialog(ref: CourseScoreRef, onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             Modifier.fillMaxWidth().heightIn(min = 260.dp, max = 560.dp),
-            RoundedCornerShape(12.dp)
+            RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow
         ) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -244,7 +239,8 @@ private fun ScoreDetailDialog(ref: CourseScoreRef, onDismiss: () -> Unit) {
 @Composable
 private fun ScoreDetailContent(ref: CourseScoreRef) {
     val context = LocalContext.current
-    val webView = remember {
+    val route = AppSettings.webVpnRoute.value
+    val webView = remember(route) {
         WebView(context.applicationContext).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -260,11 +256,17 @@ private fun ScoreDetailContent(ref: CourseScoreRef) {
             webView.destroy()
         }
     }
-    LaunchedEffect(ref, retryKey) {
+    LaunchedEffect(ref, retryKey, route) {
         text = "正在加载…"
         failed = false
         val url = WebLoader.BASE_URL +
             "/jsxsd/kscj/pscj_list.do?xs0101id=${ref.xs0101id}&jx0404id=${ref.jx0404id}&cj0708id=${ref.cj0708id}&zcj=${ref.zcj}"
+        val timeoutTask = Runnable {
+            if (text == "正在加载…") {
+                text = "加载超时，请检查网络后重试"
+                failed = true
+            }
+        }
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
@@ -278,17 +280,13 @@ private fun ScoreDetailContent(ref: CourseScoreRef) {
                 ) { result ->
                     val value = result?.trim('"')?.replace("\\n", "\n").orEmpty()
                     text = value.ifBlank { "暂无分项成绩信息" }
+                    view.removeCallbacks(timeoutTask)
                 }
             }
         }
+        webView.postDelayed(timeoutTask, 10_000)
         webView.stopLoading()
         webView.loadUrl(url)
-        kotlinx.coroutines.delay(10_000)
-        // 超时仍未取到正文时给出明确反馈与就地重试入口
-        if (text == "正在加载…") {
-            text = "加载超时，请检查网络后重试"
-            failed = true
-        }
     }
     Box(Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 440.dp)) {
         Column(Modifier.verticalScroll(rememberScrollState()).background(MaterialTheme.colorScheme.surface)) {

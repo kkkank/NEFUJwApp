@@ -93,7 +93,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
         private fun metrics(options: Bundle?): Metrics {
             fun opt(key: String): Int = options?.getInt(key, 0) ?: 0
             // MIN 是可收缩下限，常远小于当前占位；MAX 在竖屏下更接近实际高度。
-            // 优先取 MAX，避免下限低估导致只渲染一行。
+            // 取 MAX 作为下限
             val maxH = opt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
             val minH = opt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
             val maxW = opt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)

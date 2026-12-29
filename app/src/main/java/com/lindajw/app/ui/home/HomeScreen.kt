@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -48,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -106,7 +108,7 @@ private val PASTELS = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(vm: AppViewModel) {
+fun HomeScreen(vm: AppViewModel, onNoticeClick: () -> Unit) {
     val tt = vm.timetable
     val context = LocalContext.current
     var detail by remember { mutableStateOf<CourseItem?>(null) }
@@ -117,7 +119,16 @@ fun HomeScreen(vm: AppViewModel) {
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("我的课表") },
+            title = {
+                Text(
+                    "我的课表",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            ),
             actions = {
                 IconButton(onClick = { adding = true }) {
                     Icon(Icons.Filled.Add, contentDescription = "添加课程")
@@ -132,6 +143,33 @@ fun HomeScreen(vm: AppViewModel) {
                     }
                 ) {
                     Icon(Icons.Filled.Refresh, contentDescription = "刷新课表")
+                }
+                Box {
+                    IconButton(onClick = onNoticeClick) {
+                        Icon(Icons.Filled.Notifications, contentDescription = "通知公告")
+                    }
+                    // 角标置于按钮外层右上角，不受图标裁剪
+                    val count = vm.noticeItems.size
+                    if (count > 0) {
+                        val badgeText = if (count > 99) "99+" else count.toString()
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(end = 10.dp, top = 10.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.error
+                        ) {
+                            Text(
+                                badgeText,
+                                modifier = Modifier.padding(horizontal = 3.dp),
+                                color = MaterialTheme.colorScheme.onError,
+                                fontSize = 9.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
                 Box {
                     IconButton(onClick = { menuExpanded = true }) {
@@ -618,7 +656,7 @@ private fun CourseEditorSheet(
             ) {
                 TextButton(onClick = onDismiss) { Text("取消") }
                 TextButton(onClick = {
-                    // 非法输入直接提示并保留弹窗，不静默改写为用户未输入的数值
+                    // 非法输入提示并保留弹窗
                     val dVal = day.toIntOrNull()
                     if (name.isBlank()) { error = "请填写课程名称"; return@TextButton }
                     if (dVal == null || dVal !in 1..7) { error = "星期需为 1-7 的整数"; return@TextButton }

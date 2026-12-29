@@ -7,16 +7,19 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.webkit.CookieManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import com.lindajw.app.data.AcademicApi
 import com.lindajw.app.data.AppSettings
 import com.lindajw.app.data.ClassroomUsageApi
 import com.lindajw.app.data.CalendarHelper
 import com.lindajw.app.data.LocalCourseStore
-import com.lindajw.app.data.ParseScripts
+import com.lindajw.app.data.SameOriginBridge
 import com.lindajw.app.data.WebLoader
 import com.lindajw.app.model.ClassroomColumn
 import com.lindajw.app.model.ClassroomFilters
@@ -24,6 +27,8 @@ import com.lindajw.app.model.ClassroomFormOptions
 import com.lindajw.app.model.ClassroomMatrix
 import com.lindajw.app.model.ClassroomRoom
 import com.lindajw.app.model.CourseItem
+import com.lindajw.app.model.CourseOfferingData
+import com.lindajw.app.model.CourseOfferingFilters
 import com.lindajw.app.model.CourseScoreData
 import com.lindajw.app.model.CourseScoreFilters
 import com.lindajw.app.model.CourseScoreRef
@@ -33,6 +38,10 @@ import com.lindajw.app.model.TrainingPlanData
 import com.lindajw.app.model.TrainingPlanFilters
 import com.lindajw.app.model.ExamData
 import com.lindajw.app.model.GradeData
+import com.lindajw.app.model.NoticeAttachment
+import com.lindajw.app.model.NoticeDetail
+import com.lindajw.app.model.NoticeItem
+import com.lindajw.app.model.StudentProfile
 import com.lindajw.app.model.TermOption
 import com.lindajw.app.model.TimetableData
 import com.lindajw.app.widget.TodayWidgetProvider
@@ -43,7 +52,7 @@ import java.time.LocalDate
 /** 各页面进程内首次自动刷新的完成标记。 */
 private val autoRefreshDoneKeys = mutableSetOf<String>()
 
-/** 登录态确认结果的可复用时长，避免进入工具页时重复网络检查。 */
+/** 登录态确认结果的可复用时长。 */
 private const val LOGIN_CACHE_MS = 10 * 60 * 1000L
 
 /** 表格解析结果：表头与数据行。 */
@@ -76,6 +85,15 @@ private fun optTable(root: JSONObject): JsonTable {
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
+
+    init {
+        app.getSharedPreferences("jw_prefs", Context.MODE_PRIVATE).edit()
+            .remove("grade_cache")
+            .remove("grade_ids_cache")
+            .remove("course_score_cache")
+            .remove("training_plan_cache")
+            .apply()
+    }
 
     // ---------- 课表状态 ----------
     var timetable by mutableStateOf<TimetableData?>(null)
@@ -114,7 +132,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var pendingLoginAction: (() -> Unit)? = null
 
     /** 最近一次确认登录有效的时间戳，用于跳过短时间内的重复登录检查。 */
-    private var loginVerifiedAt = 0L
+    var loginVerifiedAt by mutableStateOf(0L)
+        private set
 
     // ---------- 考试状态 ----------
     var exam by mutableStateOf<ExamData?>(null)
@@ -154,8 +173,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var gradeTerm by mutableStateOf("")
     var gradeKind by mutableStateOf("")
-    var gradeFromCache by mutableStateOf(false)
-        private set
     var gradeLoginExpired by mutableStateOf(false)
         private set
 
@@ -166,22 +183,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var courseScoreError by mutableStateOf<String?>(null)
         private set
-    var courseScoreFromCache by mutableStateOf(false)
-        private set
     var courseScoreLoginExpired by mutableStateOf(false)
         private set
     var courseScoreFilters by mutableStateOf(CourseScoreFilters())
         private set
     private var courseScoreSeq = 0
 
-    // ---------- 培养方案查询（pyfa_query） ----------
+    // ---------- 教学执行计划查询（pyfa_query） ----------
     var trainingPlan by mutableStateOf<TrainingPlanData?>(null)
         private set
     var trainingPlanLoading by mutableStateOf(false)
         private set
     var trainingPlanError by mutableStateOf<String?>(null)
-        private set
-    var trainingPlanFromCache by mutableStateOf(false)
         private set
     var trainingPlanLoginExpired by mutableStateOf(false)
         private set
@@ -189,28 +202,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private var trainingPlanSeq = 0
 
+    // ---------- 开课课程信息查询（kkkcxxQuery，只读） ----------
+    var courseOffering by mutableStateOf<CourseOfferingData?>(null)
+        private set
+    var courseOfferingLoading by mutableStateOf(false)
+        private set
+    var courseOfferingError by mutableStateOf<String?>(null)
+        private set
+    var courseOfferingLoginExpired by mutableStateOf(false)
+        private set
+    var courseOfferingFilters by mutableStateOf(CourseOfferingFilters())
+        private set
+    private var courseOfferingSeq = 0
+
+    // ---------- 个人信息（仅内存展示，不缓存） ----------
+    var studentProfile by mutableStateOf<StudentProfile?>(null)
+        private set
+    var studentProfileLoading by mutableStateOf(false)
+        private set
+    var logoutBusy by mutableStateOf(false)
+        private set
+    private var profileSeq = 0
+
     // ---------- 课表加载 ----------
     /** 加载课表：先解析主页周次确定日期锚点，再解析课表页课程表格。 */
     fun loadTimetable(term: String? = null, campus: String? = null) {
         ttLoading = true
         ttError = null
-        WebLoader.fetchJson(
-            getApplication(),
-            WebLoader.BASE_URL + "/jsxsd/framework/xsMainV.htmlx",
-            ParseScripts.WEEK_JS
-        ) { weekJson ->
+        AcademicApi.fetchWeekAnchor(getApplication()) { weekJson ->
             resolveWeekAnchor(weekJson)
             TodayWidgetProvider.refresh(getApplication<Application>())
             currentWeek = realWeek
-            val sb = StringBuilder(WebLoader.BASE_URL)
-                .append("/jsxsd/xskb/xskb_list.do?viweType=0")
-            if (!term.isNullOrBlank()) sb.append("&xnxq01id=").append(Uri.encode(term))
-            if (!campus.isNullOrBlank()) sb.append("&kbjcmsid=").append(Uri.encode(campus))
-            WebLoader.fetchJson(getApplication(), sb.toString(), ParseScripts.TIMETABLE_JS) { json ->
+            AcademicApi.fetchTimetable(getApplication(), term, campus) { json ->
                 if (json == null) {
                     ttLoading = false
                     ttError = "加载失败，请检查网络后重试"
-                    return@fetchJson
+                    return@fetchTimetable
                 }
                 runCatching { parseTimetable(json) }
                     .onSuccess { data ->
@@ -218,7 +245,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             ttLoading = false
                             ttError = "登录会话已失效，请重新登录"
                             sessionExpired = true
-                            return@fetchJson
+                            return@fetchTimetable
                         }
                         timetable = data
                         ttTerm = data.selectedTerm
@@ -331,7 +358,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (timetable != null) return
         resolveWeekAnchor(null)
         currentWeek = realWeek
-        // 考试并入开启时同步载入考试缓存；已有有效登录态则首次进入课表即后台静默刷新，避免等待切到考试页后才出现
+        // 考试并入开启时载入考试缓存，并在有效登录态下首次进入课表即静默刷新
         if (AppSettings.examsInTimetable.value) {
             initExam()
             if (!sessionExpired && System.currentTimeMillis() - loginVerifiedAt < LOGIN_CACHE_MS) {
@@ -403,9 +430,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         grade = null
         gradeError = null
         gradeLoginExpired = false
+        cancelNoticeDetail()
+        noticeSeq++
+        noticeLoading = false
+        noticeItems = emptyList()
+        noticeLoginExpired = false
+        noticeError = null
+        studentProfile = null
+        studentProfileLoading = false
         refreshEffectiveCourses()
         initExam()
-        initGrade()
     }
 
     /** 用 DownloadManager 下载课表导出文件，自动携带登录 Cookie。 */
@@ -595,9 +629,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         requireLoginThen { loadSilently() }
     }
 
-    /** 进程内首次进入考试页：后台静默刷新考试安排，个人成绩由成绩标签独立刷新。 */
+    /** 进程内首次进入考试页：后台静默刷新考试安排。 */
     fun autoRefreshExamScreenOnce() {
-        autoRefreshOnce("exam", { initExam(); initGrade() }) {
+        autoRefreshOnce("exam", ::initExam) {
             loadExams(examTerm.ifBlank { null }, examCategory.ifBlank { null }, silent = true)
         }
     }
@@ -607,11 +641,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loginVerifiedAt = System.currentTimeMillis()
     }
 
-    /**
-     * 校验登录状态后执行动作，失效则唤起登录页。
-     * 近期已确认有效且未标记失效时直接放行，避免每次进入工具页都发网络请求造成延迟；
-     * WebView 内识别到登录页/裸 JSON 时会先清缓存并强制检查，由被动检测兜底。
-     */
+    /** 近期已确认有效且未失效时直接执行动作，否则校验登录态后再执行。 */
     fun requireLoginThen(forceCheck: Boolean = false, action: () -> Unit) {
         if (!forceCheck && !sessionExpired &&
             System.currentTimeMillis() - loginVerifiedAt < LOGIN_CACHE_MS
@@ -619,7 +649,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             action()
             return
         }
-        WebLoader.checkLoggedIn(getApplication()) { ok ->
+        AcademicApi.checkLoggedIn(getApplication()) { ok ->
             when (ok) {
                 true -> {
                     loginVerifiedAt = System.currentTimeMillis()
@@ -629,16 +659,99 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     pendingLoginAction = action
                     sessionExpired = true
                 }
-                // 不确定时照常执行，由数据解析兜底识别登录页
+                // 不确定时照常执行，由数据解析识别登录页
                 null -> action()
             }
         }
     }
 
-    /** 页面识别到会话失效后调用：清登录缓存并强制校验，避免短路放行后卡在登录页。 */
+    /** 页面识别到会话失效后清除登录缓存并强制校验。 */
     fun requireLoginAfterSessionLoss(action: () -> Unit) {
         loginVerifiedAt = 0L
+        SameOriginBridge.invalidate()
         requireLoginThen(forceCheck = true, action = action)
+    }
+
+    /** 按需读取个人信息，仅驻留内存；页面退出或重新登录即清空。 */
+    fun loadStudentProfile() {
+        val seq = ++profileSeq
+        studentProfileLoading = true
+        AcademicApi.fetchStudentProfile(getApplication()) { res ->
+            if (seq != profileSeq) return@fetchStudentProfile
+            studentProfileLoading = false
+            if (res.loginRequired) {
+                sessionExpired = true
+                studentProfile = null
+            } else if (res.data != null) {
+                studentProfile = res.data
+            }
+        }
+    }
+
+    /** 清理本地会话：隐藏通道、Cookie 与内存中的个人数据。 */
+    private fun clearLocalSession() {
+        SameOriginBridge.clearSession()
+        runCatching {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+        }
+        profileSeq++
+        studentProfile = null
+        studentProfileLoading = false
+        noticeItems = emptyList()
+        loginVerifiedAt = 0L
+    }
+
+    /** 清理本地会话进入登录页；WebVPN 线路先注销认证平台与门户会话，不提交教务注销。 */
+    fun relogin(onDone: () -> Unit) {
+        if (!WebLoader.webVpnRoute || !isNetworkAvailable()) {
+            clearLocalSession()
+            onDone()
+            return
+        }
+        AcademicApi.logoutVpnAuth {
+            // 注销后缓冲，等待服务端会话撤销与旧连接收尾
+            Handler(Looper.getMainLooper()).postDelayed({
+                clearLocalSession()
+                onDone()
+            }, 800)
+        }
+    }
+
+    /** 提交教务退出，WebVPN 线路继续注销认证平台与门户会话，随后清理本地会话。 */
+    fun logout(onDone: () -> Unit) {
+        if (logoutBusy) return
+        logoutBusy = true
+        val finish = {
+            clearLocalSession()
+            logoutBusy = false
+            onDone()
+        }
+        if (!isNetworkAvailable()) {
+            finish()
+            return
+        }
+        AcademicApi.logout(getApplication()) {
+            // WebVPN 线路继续注销认证平台与门户会话
+            if (WebLoader.webVpnRoute) {
+                AcademicApi.logoutVpnAuth { _ -> finish() }
+            } else {
+                finish()
+            }
+        }
+    }
+
+    /** 清理旧线路会话与内存态；活跃会话标记失效。 */
+    fun onRouteChanged() {
+        val wasActive = loginVerifiedAt > 0L || sessionExpired
+        loginVerifiedAt = 0L
+        SameOriginBridge.clearSession()
+        WebLoader.homeTerm = ""
+        profileSeq++
+        studentProfile = null
+        studentProfileLoading = false
+        noticeItems = emptyList()
+        if (wasActive) sessionExpired = true
     }
 
     /** 取出并清除待执行的登录动作。 */
@@ -659,25 +772,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         examLoading = true
         if (!silent) examError = null
         examLoginExpired = false
-        val url = WebLoader.BASE_URL + "/jsxsd/xsks/xsksap_query"
-        WebLoader.fetchJson(
-            getApplication(),
-            url,
-            ParseScripts.examTriggerJs(term, category),
-            postJs = ParseScripts.EXAM_COLLECT_JS,
-            postDelayMs = 20000,
-            timeoutMs = 28000,
-            readyJs = ParseScripts.PAGINATION_READY_JS
-        ) { json ->
-            if (seq != examLoadSeq) return@fetchJson
+        AcademicApi.fetchExams(getApplication(), term, category) { json ->
+            if (seq != examLoadSeq) return@fetchExams
             if (json == null && retryOnTimeout) {
                 loadExams(term, category, retryOnTimeout = false, silent = silent)
-                return@fetchJson
+                return@fetchExams
             }
             if (json == null) {
                 examLoading = false
                 if (exam == null) examError = "加载失败，请检查网络后重试"
-                return@fetchJson
+                return@fetchExams
             }
             runCatching { parseExam(json) }
                 .onSuccess { data ->
@@ -743,48 +847,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- 个人成绩（考试页内的第二标签） ----------
-    /** 进程内首次进入成绩标签时后台静默刷新。 */
-    fun autoRefreshGradeOnce() {
-        autoRefreshOnce("grade", ::initGrade) {
-            loadGrades(gradeTerm.ifBlank { null }, gradeKind.ifBlank { null }, silent = true)
-        }
-    }
-
-    /** 从缓存初始化成绩展示，返回是否命中。 */
-    fun initGrade(): Boolean {
-        if (grade != null) return true
-        val cached = prefs().getString("grade_cache", null) ?: return false
-        val ok = runCatching { parseGrade(cached) }
-            .onSuccess { data -> if (!data.isLogin) grade = data }
-            .isSuccess && grade != null
-        if (ok) {
-            gradeFromCache = true
-            runCatching {
-                val arr = JSONArray(prefs().getString("grade_ids_cache", "[]") ?: "[]")
-                gradeDetailIds = (0 until arr.length()).map { arr.optString(it) }
-            }
-        }
-        return ok
-    }
-
-    /** 抓取分页成绩列表及详情 id；silent 在失败时保留已有数据与错误。 */
-    fun loadGrades(term: String? = null, kind: String? = null, silent: Boolean = false) {
+    /** 按需查询成绩列表及详情 id，不持久化缓存。 */
+    fun loadGrades(term: String? = null, kind: String? = null) {
         gradeLoading = true
-        if (!silent) gradeError = null
+        gradeError = null
         gradeLoginExpired = false
-        val url = WebLoader.BASE_URL + "/jsxsd/kscj/xsgccj_query"
-        WebLoader.fetchJson(
-            getApplication(),
-            url,
-            ParseScripts.gradeTriggerJs(term, kind),
-            postJs = ParseScripts.GRADE_LIST_JS,
-            postDelayMs = 20000,
-            readyJs = ParseScripts.PAGINATION_READY_JS
-        ) { json ->
+        AcademicApi.fetchGrades(getApplication(), term, kind) { json ->
             gradeLoading = false
             if (json == null) {
                 if (grade == null) gradeError = "加载失败，请检查网络后重试"
-                return@fetchJson
+                return@fetchGrades
             }
             runCatching { JSONObject(json) }
                 .onSuccess { root ->
@@ -799,7 +871,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val selTerm = root.optString("selectedTerm")
                     val selKind = root.optString("selectedKind")
                     if (items.length() == 0) {
-                        if (!silent || grade == null) gradeError = "当前条件下暂无成绩记录"
+                        gradeError = "当前条件下暂无成绩记录"
                         return@onSuccess
                     }
 
@@ -812,7 +884,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         JSONArray(baseKeys.map { k -> o?.optString(k).orEmpty() })
                     }
                     val complete = isPageCollectionComplete(json)
-                    if (!complete && grade != null) return@onSuccess
                     val out = JSONObject().apply {
                         put("terms", terms)
                         put("selectedTerm", selTerm)
@@ -822,56 +893,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         put("rows", JSONArray(rows))
                         put("complete", complete)
                     }
-                    val resultJson = out.toString()
-                    runCatching { parseGrade(resultJson) }
+                    runCatching { parseGrade(out.toString()) }
                         .onSuccess { data ->
                             grade = data
-                            gradeFromCache = false
                             gradeDetailIds = ids
                             if (data.selectedTerm.isNotBlank()) gradeTerm = data.selectedTerm
                             if (data.selectedKind.isNotBlank()) gradeKind = data.selectedKind
-                            prefs().edit()
-                                .putString("grade_cache", resultJson)
-                                .putString("grade_ids_cache", JSONArray(ids).toString())
-                                .apply()
                         }
                     gradeError = null
                 }
-                .onFailure {
-                    if (!silent || grade == null) gradeError = "成绩解析失败：${it.message}"
-                }
+                .onFailure { gradeError = "成绩解析失败：${it.message}" }
         }
     }
 
-    /** 从缓存初始化课程成绩，返回是否命中。 */
-    fun initCourseScore(): Boolean {
-        if (courseScore != null) return true
-        val raw = prefs().getString("course_score_cache", null) ?: return false
-        val cached = runCatching { parseCourseScore(raw) }.getOrNull() ?: return false
-        if (cached.isLogin) return false
-        courseScore = cached
-        courseScoreFromCache = true
-        return true
-    }
-
-    /**
-     * 进程内首次进入课程成绩页：先展示缓存，有网时在后台静默刷新。
-     * 断网时保持未完成，下次进入可重试。
-     */
-    fun autoRefreshCourseScoreOnce() {
-        autoRefreshOnce("courseScore", ::initCourseScore) {
-            loadCourseScores(silent = true)
-        }
-    }
-
-    /** silent=true 时失败不清空已有数据，loading 仅用于展示后台更新状态。 */
-    fun loadCourseScores(force: Boolean = false, silent: Boolean = false) {
+    /** 按需查询课程成绩，不持久化缓存。 */
+    fun loadCourseScores() {
         val seq = ++courseScoreSeq
         courseScoreLoading = true
-        if (!silent) courseScoreError = null
+        courseScoreError = null
         courseScoreLoginExpired = false
-        if (!force && !isNetworkAvailable()) {
+        if (!isNetworkAvailable()) {
             courseScoreLoading = false
+            courseScoreError = "无网络连接，请检查网络后重试"
             return
         }
         fetchCourseScores(courseScoreFilters) { json ->
@@ -892,14 +935,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         if (courseScore == null) courseScoreError = data.error
                         return@onSuccess
                     }
-                    val complete = isPageCollectionComplete(json)
-                    if (!complete && courseScore != null) return@onSuccess
                     courseScore = data
-                    courseScoreFromCache = false
                     courseScoreError = null
-                    if (complete && courseScoreFilters == CourseScoreFilters()) {
-                        prefs().edit().putString("course_score_cache", json).apply()
-                    }
                 }
                 .onFailure {
                     if (courseScore == null) courseScoreError = "成绩解析失败：${it.message}"
@@ -933,7 +970,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         return@onSuccess
                     }
                     courseScore = data
-                    courseScoreFromCache = false
                     courseScoreError = data.error.ifBlank { null }
                 }
                 .onFailure { courseScoreError = "成绩解析失败：${it.message}" }
@@ -942,15 +978,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 按筛选条件请求课程成绩页，返回分页采集结果。 */
     private fun fetchCourseScores(filters: CourseScoreFilters, onResult: (String?) -> Unit) {
-        WebLoader.fetchJson(
-            getApplication(),
-            WebLoader.BASE_URL + "/jsxsd/kscj/cjcx_frm",
-            ParseScripts.courseScoreTriggerJs(filters),
-            postJs = ParseScripts.COURSE_SCORE_LIST_JS,
-            postDelayMs = 20000,
-            readyJs = ParseScripts.PAGINATION_READY_JS,
-            onResult = onResult
-        )
+        AcademicApi.fetchCourseScores(getApplication(), filters, onResult = onResult)
     }
 
     /** 解析 COURSE_SCORE_LIST_JS 的结果 JSON。 */
@@ -984,56 +1012,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    // ---------- 培养方案查询 ----------
-    /** 从缓存初始化培养方案，返回是否命中。 */
-    fun initTrainingPlan(): Boolean {
-        if (trainingPlan != null) return true
-        val raw = prefs().getString("training_plan_cache", null) ?: return false
-        val cached = runCatching { parseTrainingPlan(raw) }.getOrNull() ?: return false
-        if (cached.isLogin) return false
-        trainingPlan = cached
-        trainingPlanFromCache = true
-        return true
-    }
-
-    /**
-     * 进程内首次进入培养方案页：先展示缓存，有网时在后台静默刷新。
-     * 断网时保持未完成，下次进入可重试。
-     */
-    fun autoRefreshTrainingPlanOnce() {
-        autoRefreshOnce("trainingPlan", ::initTrainingPlan) {
-            loadTrainingPlan(silent = true)
-        }
-    }
-
-    /** 加载分页培养方案；force 忽略网络状态强制请求，silent 在失败时保留已有数据与错误。 */
-    fun loadTrainingPlan(
-        force: Boolean = false,
-        filters: TrainingPlanFilters = trainingPlanFilters,
-        silent: Boolean = false
-    ) {
+    // ---------- 教学执行计划查询 ----------
+    /** 按需查询教学执行计划，不持久化缓存。 */
+    fun loadTrainingPlan(filters: TrainingPlanFilters = trainingPlanFilters) {
         val seq = ++trainingPlanSeq
         trainingPlanLoading = true
-        if (!silent) trainingPlanError = null
+        trainingPlanError = null
         trainingPlanLoginExpired = false
-        if (!force && !isNetworkAvailable()) {
+        if (!isNetworkAvailable()) {
             trainingPlanLoading = false
+            trainingPlanError = "无网络连接，请检查网络后重试"
             return
         }
-        val url = WebLoader.BASE_URL + "/jsxsd/pyfa/pyfa_query"
-        WebLoader.fetchJson(
-            getApplication(),
-            url,
-            ParseScripts.trainingPlanInitJs(filters),
-            postJs = ParseScripts.TRAINING_PLAN_COLLECT_JS,
-            postDelayMs = 20000,
-            readyJs = ParseScripts.PAGINATION_READY_JS
-        ) { json ->
-            if (seq != trainingPlanSeq) return@fetchJson
+        AcademicApi.fetchTrainingPlan(getApplication(), filters) { json ->
+            if (seq != trainingPlanSeq) return@fetchTrainingPlan
             trainingPlanLoading = false
             if (json == null) {
                 if (trainingPlan == null) trainingPlanError = "加载失败，请检查网络后重试"
-                return@fetchJson
+                return@fetchTrainingPlan
             }
             runCatching { parseTrainingPlan(json) }
                 .onSuccess { data ->
@@ -1043,28 +1039,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             if (trainingPlan == null) trainingPlanError = "登录会话已失效，请重新登录"
                         }
                         data.error.isNotBlank() && data.rows.isEmpty() -> {
-                            if (trainingPlan == null || !silent) trainingPlanError = data.error
+                            trainingPlanError = data.error
                         }
                         else -> {
-                            val complete = isPageCollectionComplete(json)
-                            if (!complete && trainingPlan != null) return@onSuccess
                             trainingPlan = data
                             trainingPlanFilters = filters
-                            trainingPlanFromCache = false
                             trainingPlanError = null
-                            if (complete && filters == TrainingPlanFilters()) {
-                                prefs().edit().putString("training_plan_cache", json).apply()
-                            }
                         }
                     }
                 }
-                .onFailure { if (trainingPlan == null) trainingPlanError = "培养方案解析失败：${it.message}" }
+                .onFailure { if (trainingPlan == null) trainingPlanError = "教学执行计划解析失败：${it.message}" }
         }
     }
 
-    /** 按筛选条件重新查询培养方案。 */
+    /** 按筛选条件重新查询教学执行计划。 */
     fun applyTrainingPlanFilters(filters: TrainingPlanFilters) {
-        loadTrainingPlan(force = true, filters = filters)
+        loadTrainingPlan(filters = filters)
     }
 
     private fun parseTrainingPlan(json: String): TrainingPlanData {
@@ -1084,22 +1074,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         gradeDetailActiveId = detailId
         gradeDetailLoading = true
         gradeDetailHtml = null
-        val url = WebLoader.BASE_URL + "/jsxsd/kscj/xsgccj_view?type=list&cj0703id=$detailId"
-        WebLoader.fetchJson(
-            getApplication(),
-            url,
-            "({ready:true})",
-            postJs = ParseScripts.GRADE_SCORES_JS,
-            postDelayMs = 3500,
-            readyJs = ParseScripts.SCORE_READY_JS
-        ) { json ->
-            if (seq != gradeDetailLoadSeq || gradeDetailActiveId != detailId) return@fetchJson
+        AcademicApi.fetchGradeDetail(getApplication(), detailId) { json ->
+            if (seq != gradeDetailLoadSeq || gradeDetailActiveId != detailId) return@fetchGradeDetail
             gradeDetailLoading = false
             gradeDetailHtml = buildGradeDetailHtml(json, dark)
         }
     }
 
-    /** 作废旧请求，避免迟到结果写回。 */
+    /** 作废旧请求。 */
     fun cancelGradeDetailLoad() {
         gradeDetailLoadSeq++
         gradeDetailActiveId = null
@@ -1172,6 +1154,108 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var kbRoomOptions by mutableStateOf<List<TermOption>?>(null)
         private set
 
+    // ---------- 首页通知公告 ----------
+    var noticeItems by mutableStateOf<List<NoticeItem>>(emptyList())
+        private set
+    var noticeLoading by mutableStateOf(false)
+        private set
+    var noticeError by mutableStateOf<String?>(null)
+        private set
+    var noticeLoginExpired by mutableStateOf(false)
+        private set
+    private var noticeSeq = 0
+
+    var noticeDetail by mutableStateOf<NoticeDetail?>(null)
+        private set
+    var noticeDetailLoading by mutableStateOf(false)
+        private set
+    var noticeDetailError by mutableStateOf<String?>(null)
+        private set
+    var noticeDetailLoginExpired by mutableStateOf(false)
+        private set
+    private var noticeDetailSeq = 0
+
+    /** 按需读取首页通知列表，不持久化缓存。 */
+    fun loadNotices() {
+        val seq = ++noticeSeq
+        noticeLoading = true
+        noticeError = null
+        noticeLoginExpired = false
+        AcademicApi.fetchNotices(getApplication()) { res ->
+            if (seq != noticeSeq) return@fetchNotices
+            noticeLoading = false
+            when {
+                res.loginRequired -> {
+                    noticeLoginExpired = true
+                    noticeError = res.error ?: "登录会话已失效，请重新登录"
+                    sessionExpired = true
+                }
+                res.data != null -> {
+                    noticeItems = res.data
+                    noticeError = null
+                }
+                else -> noticeError = res.error ?: "加载失败，请检查网络后重试"
+            }
+        }
+    }
+
+    /** 按需读取单条公告详情，不持久化缓存。 */
+    fun loadNoticeDetail(id: String) {
+        val seq = ++noticeDetailSeq
+        noticeDetail = null
+        noticeDetailLoading = true
+        noticeDetailError = null
+        noticeDetailLoginExpired = false
+        AcademicApi.fetchNoticeDetail(getApplication(), id) { res ->
+            if (seq != noticeDetailSeq) return@fetchNoticeDetail
+            noticeDetailLoading = false
+            when {
+                res.loginRequired -> {
+                    noticeDetailLoginExpired = true
+                    noticeDetailError = res.error ?: "登录会话已失效，请重新登录"
+                    sessionExpired = true
+                }
+                res.data != null -> {
+                    noticeDetail = res.data
+                    noticeDetailError = null
+                }
+                else -> noticeDetailError = res.error ?: "公告加载失败，请检查网络后重试"
+            }
+        }
+    }
+
+    /** 离开公告详情时作废旧请求。 */
+    fun cancelNoticeDetail() {
+        noticeDetailSeq++
+        noticeDetail = null
+        noticeDetailLoading = false
+        noticeDetailError = null
+        noticeDetailLoginExpired = false
+    }
+
+    /** 用系统下载器获取公告附件，沿用同源登录 Cookie。 */
+    fun downloadNoticeAttachment(attachment: NoticeAttachment) {
+        val url = attachment.url
+        if (!url.startsWith(SameOriginBridge.BASE_URL)) return
+        try {
+            val app = getApplication<Application>()
+            val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val name = attachment.label.ifBlank { "公告附件" }
+                .take(80).replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            val req = DownloadManager.Request(Uri.parse(url)).apply {
+                setTitle(name)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+                CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let {
+                    addRequestHeader("Cookie", it)
+                }
+                addRequestHeader("User-Agent", WebLoader.DESKTOP_UA)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            }
+            dm.enqueue(req)
+        } catch (_: Exception) {
+            // 下载失败由系统通知提示，不打断正文阅读
+        }
+    }
 
     private var kbOptionsSeq = 0
     private var kbUsageSeq = 0
@@ -1274,5 +1358,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             error = root.optString("error"),
             isLogin = root.optBoolean("isLogin")
         )
+    }
+
+    /** 读取开课课程信息；filters 为空值时不附加对应查询条件。 */
+    fun loadCourseOfferings(filters: CourseOfferingFilters = courseOfferingFilters) {
+        val seq = ++courseOfferingSeq
+        courseOfferingFilters = filters
+        courseOfferingLoading = true
+        courseOfferingError = null
+        courseOfferingLoginExpired = false
+        AcademicApi.fetchCourseOfferings(getApplication(), filters) { json ->
+            if (seq != courseOfferingSeq) return@fetchCourseOfferings
+            courseOfferingLoading = false
+            if (json == null) {
+                courseOfferingError = "加载失败，请检查网络后重试"
+                return@fetchCourseOfferings
+            }
+            val root = JSONObject(json)
+            if (root.optBoolean("isLogin")) {
+                courseOfferingLoginExpired = true
+                courseOfferingError = "登录会话已失效，请重新登录"
+                return@fetchCourseOfferings
+            }
+            val table = optTable(root)
+            val selectedTerm = root.optString("selectedTerm")
+            if (courseOfferingFilters.xnxqid.isBlank() && selectedTerm.isNotBlank()) {
+                courseOfferingFilters = courseOfferingFilters.copy(xnxqid = selectedTerm)
+            }
+            courseOffering = CourseOfferingData(
+                selectedTerm = selectedTerm,
+                terms = optTermOptions(root, "terms"),
+                kkyxes = optTermOptions(root, "kkyxes"),
+                skyxes = optTermOptions(root, "skyxes"),
+                grades = optTermOptions(root, "grades"),
+                kcsxs = optTermOptions(root, "kcsxs"),
+                kcxzs = optTermOptions(root, "kcxzs"),
+                headers = table.headers,
+                rows = table.rows,
+                total = root.optInt("total", 0),
+                error = root.optString("error"),
+                isLogin = false
+            )
+            courseOfferingError = root.optString("error").ifBlank { null }
+        }
+    }
+
+    /** 按授课院系与年级联动读取专业选项。 */
+    fun loadCourseOfferingMajors(
+        skyx: String,
+        grade: String,
+        onResult: (List<TermOption>) -> Unit
+    ) {
+        AcademicApi.fetchCourseOfferingMajors(getApplication(), skyx, grade) { res ->
+            onResult(res.data.orEmpty())
+        }
     }
 }
