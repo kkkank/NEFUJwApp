@@ -57,6 +57,7 @@ fun AppRoot() {
     var settingsOpen by remember { mutableStateOf(false) }
     var loginKey by remember { mutableIntStateOf(0) }
     var startupGate by remember { mutableIntStateOf(0) }
+    var mainTab by rememberSaveable { mutableIntStateOf(0) }
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     val vm: AppViewModel = viewModel()
 
@@ -168,12 +169,18 @@ fun AppRoot() {
                     // 放弃登录时丢弃搁置的动作，避免下次登录成功后意外重放
                     vm.consumePendingLoginAction()
                     vm.clearSessionExpired()
+                    // 返回课表主页并清除可能打开的工具/设置页，恢复底部导航栏
+                    mainTab = 0
+                    currentTool = null
+                    settingsOpen = false
                     showManualLogin = false
                 }
             )
         }
         else -> MainScaffold(
             vm,
+            tab = mainTab,
+            onTabChange = { mainTab = it },
             currentTool = currentTool,
             onToolChange = { currentTool = it },
             settingsOpen = settingsOpen,
@@ -215,13 +222,14 @@ fun AppRoot() {
 @Composable
 fun MainScaffold(
     vm: AppViewModel,
+    tab: Int,
+    onTabChange: (Int) -> Unit,
     currentTool: Tool?,
     onToolChange: (Tool?) -> Unit,
     settingsOpen: Boolean,
     onSettingsChange: (Boolean) -> Unit,
     onLoginRequest: () -> Unit
 ) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         vm.initTimetable()
@@ -241,7 +249,7 @@ fun MainScaffold(
                     items.forEach { (label, icon, index) ->
                         NavigationBarItem(
                             selected = tab == index,
-                            onClick = { tab = index },
+                            onClick = { onTabChange(index) },
                             icon = { Icon(icon, contentDescription = label) },
                             label = { Text(label) }
                         )

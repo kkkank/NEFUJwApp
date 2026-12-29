@@ -331,6 +331,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (timetable != null) return
         resolveWeekAnchor(null)
         currentWeek = realWeek
+        // 考试并入开启时同步载入考试缓存；已有有效登录态则首次进入课表即后台静默刷新，避免等待切到考试页后才出现
+        if (AppSettings.examsInTimetable.value) {
+            initExam()
+            if (!sessionExpired && System.currentTimeMillis() - loginVerifiedAt < LOGIN_CACHE_MS) {
+                autoRefreshExamScreenOnce()
+            }
+        }
         val cached = prefs().getString("tt_cache", null)
         if (!cached.isNullOrBlank()) {
             runCatching { parseTimetable(cached) }.onSuccess { data ->
