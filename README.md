@@ -1,6 +1,12 @@
-# NEFUJwApp-API
+<p align="center">
+  <img src="ic_launcher-playstore.png" alt="NEFUJwApp 应用图标" width="120">
+</p>
 
-NEFUJwApp 的 API 通道分支，与主线共享 v2.5.4 起点。业务数据走同源查询与只读解析，替代整页渲染采集；尚未并入主线。
+# NEFUJwApp（林大教务）
+
+面向东北林业大学教务系统（`jwxt.nefu.edu.cn`）的 Android 客户端。以 Jetpack Compose 构建界面，业务数据走同源查询与只读解析，替代整页渲染采集，提供课表、考试、成绩与选课等的快捷访问与抢课辅助功能，以及桌面课表小组件。
+
+官网：<https://kkkank.github.io/NEFUJwApp/>
 
 ## 实现方式
 
